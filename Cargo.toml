@@ -1,6 +1,6 @@
 [package]
 name = "wfst"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Daniel van Niekerk <dvn.demitasse@gmail.com>"]
