@@ -32,15 +32,7 @@
 //! See the source file `example_shortestpath.rs` for a simple example
 //! of intended use.
 
-extern crate serde;
-use self::serde::Serialize;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-extern crate bincode;
-
 use std::cmp::Ordering;
-use std::collections::HashMap;
-use std::fmt::Debug;
 
 use super::super::semiring::{NaturalLess, Weight};
 use super::super::utils::{ComparatorHeap, LinkedHashSet};
@@ -48,41 +40,22 @@ use super::super::wfst_vec::VecFst;
 use super::super::{Arc, ExpandedFst, Fst, MutableFst, StateId};
 use super::{extendfinal, reverse};
 
-fn hash<T: Hash + Debug>(obj: T) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    obj.hash(&mut hasher);
-    hasher.finish()
-    // let a = hasher.finish();
-    // println!("{:?}\t{:?}", obj, a);
-    // a
-}
-
 ////////////////////////////////////////////////////////////////////////////////
-// (state, weight) tuple with Ord trait implementation for use in
-// shortest_paths()
+// State and accumulated weight for a candidate path.
 #[derive(Clone, Debug)]
-struct Pair<W: Weight + Serialize>(StateId, W);
+struct Pair<W: Weight>(StateId, W);
 
-impl<W: Weight + Serialize> PartialEq for Pair<W> {
-    fn eq(&self, rhs: &Self) -> bool {
-        hash(self) == hash(rhs)
-    }
-}
-impl<W: Weight + Serialize> Eq for Pair<W> {}
-impl<W: Weight + Serialize> Hash for Pair<W> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-        bincode::serde::encode_to_vec(&self.1, bincode::config::standard())
-            .unwrap()
-            .hash(state);
-    }
+#[derive(Clone, Debug)]
+struct QueueItem<W: Weight> {
+    id: usize,
+    pair: Pair<W>,
+    parent: Option<usize>,
+    arc: Option<(usize, usize, W)>,
 }
 ////////////////////////////////////////////////////////////////////////////////
 
 /// Calculates the shortest distances from each state to the final
-pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W>>(
-    ifst: F,
-) -> Vec<W> {
+pub fn shortest_distance<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(ifst: F) -> Vec<W> {
     let revfst: VecFst<_> = reverse(ifst);
     let nstates = revfst.get_numstates();
 
@@ -126,7 +99,7 @@ pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W
 
 /// Calculates the n-best shortest path from the initial to the final state
 pub fn shortest_paths<
-    W: Weight + NaturalLess + Serialize,
+    W: Weight + NaturalLess,
     F: ExpandedFst<W> + MutableFst<W>,
     O: MutableFst<W>,
 >(
@@ -151,12 +124,12 @@ pub fn shortest_paths<
     }
 
     let d = shortest_distance(ifst.clone());
-    let compare = |p1: &Pair<W>, p2: &Pair<W>| -> Ordering {
-        let a1 = p1.1.times(&d[p1.0]);
-        let a2 = p2.1.times(&d[p2.0]);
+    let compare = |p1: &QueueItem<W>, p2: &QueueItem<W>| -> Ordering {
+        let a1 = p1.pair.1.times(&d[p1.pair.0]);
+        let a2 = p2.pair.1.times(&d[p2.pair.0]);
         if a1.eq(&a2) {
-            //demit: or use approx_eq()
-            Ordering::Equal
+            // Preserve the established n-best ordering for equal-cost paths.
+            p1.id.cmp(&p2.id)
         } else if a1.natural_less(&a2) {
             Ordering::Less
         } else {
@@ -169,50 +142,34 @@ pub fn shortest_paths<
     r.resize(nstates, 0);
 
     let mut queue = ComparatorHeap::new(&compare); //Priority Queue
-    let mut previous = HashMap::<Pair<W>, Option<Pair<W>>>::with_capacity(nstates);
-    let mut statemap = HashMap::<Pair<W>, StateId>::with_capacity(nstates);
-
     let i = ifst.get_start().unwrap();
-    let pair = Pair(i, W::one());
-    queue.push(pair.clone());
-    previous.insert(pair.clone(), None);
+    queue.push(QueueItem {
+        id: 0,
+        pair: Pair(i, W::one()),
+        parent: None,
+        arc: None,
+    });
+    let mut statemap = vec![None];
+    let mut next_id = 1;
 
     while !queue.is_empty() {
-        //println!("{:?}", r);
-        // ////
-        // let mut v = Vec::new();
-        // while !queue.is_empty() {
-        //     v.push(queue.pop().unwrap());
-        // }
-        // for e in &v {
-        //     let Pair(p1, c1) = e.clone();
-        //     println!("\t{:?} {:?}", p1, c1.times(&d[p1]));
-        // }
-        // while !v.is_empty() {
-        //     queue.push(v.pop().unwrap());
-        // }
-        // ////
-        let pair = queue.pop().unwrap();
-        let Pair(p, c) = pair.clone();
-        //println!("{:?} {:?}", p, c.times(&d[p]));
+        let item = queue.pop().unwrap();
+        let QueueItem {
+            id,
+            pair: Pair(p, c),
+            parent,
+            arc,
+        } = item;
 
         let np = ofst.add_state(ifst.get_finalweight(p));
-        statemap.insert(pair.clone(), np);
-
-        let _ppair = previous.get(&pair).unwrap().clone();
-        if _ppair.is_none() {
-            //this is the start state
-            ofst.set_start(np);
+        statemap[id] = Some(np);
+        if let Some(parent_id) = parent {
+            //Add the incoming arc from the previous path state.
+            let parent_state = statemap[parent_id].expect("parent path state was emitted");
+            let (ilabel, olabel, weight) = arc.expect("non-root path has an incoming arc");
+            ofst.add_arc(parent_state, np, ilabel, olabel, weight);
         } else {
-            //add the incoming arc from previous to current
-            let ppair = _ppair.unwrap();
-            let pp = *statemap.get(&ppair).unwrap();
-            let opp = ppair.0;
-            for arc in ifst.arc_iter(opp) {
-                if arc.nextstate() == p {
-                    ofst.add_arc(pp, np, arc.ilabel(), arc.olabel(), arc.weight());
-                }
-            }
+            ofst.set_start(np);
         }
 
         r[p] += 1;
@@ -223,9 +180,15 @@ pub fn shortest_paths<
         if r[p] <= n {
             for arc in ifst.arc_iter(p) {
                 let nc = c.times(&arc.weight());
-                let npair = Pair(arc.nextstate(), nc);
-                previous.insert(npair.clone(), Some(pair.clone()));
-                queue.push(npair.clone());
+                let child_id = next_id;
+                next_id += 1;
+                statemap.push(None);
+                queue.push(QueueItem {
+                    id: child_id,
+                    pair: Pair(arc.nextstate(), nc),
+                    parent: Some(id),
+                    arc: Some((arc.ilabel(), arc.olabel(), arc.weight())),
+                });
             }
         }
     }

@@ -7,13 +7,13 @@ use wfst::semiring::float::Float;
 use wfst::semiring::floatweight::{FloatWeight, LogWeight, MinmaxWeight, TropicalWeight};
 use wfst::wfst_vec::VecFst;
 
-use wfst::wfst_io::{IOError, serialise}; //, deserialise};
+use wfst::wfst_io::{IOError, from_fsm_format, serialise};
 
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Debug;
 use std::fs::File;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Read, Write};
 use std::process::exit;
 use std::str::FromStr;
 
@@ -114,85 +114,7 @@ where
 
     ////Parse input from STDIN
     let stdin = io::stdin();
-    let handle = stdin.lock(); //for (fast) buffered input
-    let mut is_start = true;
-    let mut arcs = Vec::new();
-    let mut nstates: usize = 0;
-    let mut startstate: usize = 0;
-    let mut finalstates = HashMap::new();
-    for l in handle.lines() {
-        //strips newlines
-        let line: String = l.unwrap();
-        //eprintln!("{}", line);
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        let (is_final, weight) = match fields.len() {
-            1 => (true, W::one()),
-            2 => (true, W::new(Some(fields[1].parse()?))),
-            4 => (false, W::one()),
-            5 => (false, W::new(Some(fields[4].parse()?))),
-            _ => {
-                return Err(IOError {
-                    message: format!("Format error: wrong number of fields"),
-                });
-            }
-        };
-        //eprintln!("{:?} {:?} {:?}", is_start, is_final, weight);
-        if !is_final {
-            let src = fields[0].parse()?;
-            let tgt = fields[1].parse()?;
-            if src > nstates {
-                nstates = src
-            };
-            if tgt > nstates {
-                nstates = tgt
-            };
-            let ilabel = if let Some(ref symtab) = isymtab {
-                *symtab.get(fields[2]).ok_or(IOError {
-                    message: format!("Input error: symbol table does not contain 'string' symbol"),
-                })?
-            } else {
-                fields[2].parse()?
-            };
-            let olabel = if let Some(ref symtab) = osymtab {
-                *symtab.get(fields[3]).ok_or(IOError {
-                    message: format!("Input error: symbol table does not contain 'string' symbol"),
-                })?
-            } else {
-                fields[3].parse()?
-            };
-            arcs.push((src, tgt, ilabel, olabel, weight));
-        } else {
-            let tgt = fields[0].parse()?;
-            finalstates.insert(tgt, weight);
-            if tgt > nstates {
-                nstates = tgt
-            };
-        }
-        if is_start {
-            startstate = fields[0].parse()?;
-            is_start = false;
-        }
-    }
-    nstates += 1;
-    // eprintln!("nstates: {}", nstates);
-    // eprintln!("startstate: {}", startstate);
-    // eprintln!("finalstates: {:?}", finalstates);
-    // eprintln!("{:?}", arcs);
-    // eprintln!("{:?}", fst);
-
-    ////Construct FST
-    for i in 0..nstates {
-        if finalstates.contains_key(&i) {
-            fst.add_state(finalstates.remove(&i).unwrap());
-        } else {
-            fst.add_state(W::zero());
-        }
-    }
-    fst.set_start(startstate);
-    for arc in arcs {
-        fst.add_arc(arc.0, arc.1, arc.2, arc.3, arc.4);
-    }
-    Ok(fst)
+    from_fsm_format(fst, stdin.lock(), isymtab.as_ref(), osymtab.as_ref())
 }
 
 fn output<T: Serialize + DeserializeOwned + Debug + 'static>(
