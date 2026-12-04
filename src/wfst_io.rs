@@ -6,75 +6,178 @@
 // See the "LICENCE" file for information on usage and redistribution
 // of this file.
 
-//! This module implements a wrapper and utilities for simplifying IO
-//! of different supported types.
-use std::any::TypeId;
-use std::collections::HashMap;
+//! Serialization and AT&T FSM text-format utilities.
+
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
-use std::fmt::Debug;
-use std::io::BufRead;
+use std::fmt;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::num::ParseIntError;
+use std::path::Path;
 use std::str::FromStr;
 
-extern crate serde;
-use self::serde::de::DeserializeOwned;
-use self::serde::{Deserialize, Serialize};
-extern crate bincode;
-use super::MutableFst;
-use super::semiring::float::Float;
-use super::semiring::floatweight::FloatWeight;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
+use super::semiring::Weight;
+use super::semiring::float::Float;
+use super::semiring::floatweight::{FloatWeight, LogWeight, MinmaxWeight, TropicalWeight};
+use super::wfst_vec::VecFst;
+use super::{ExpandedFst, FstError, MutableFst, StateId};
+
+/// Current version of the binary serialization envelope.
+pub const FORMAT_VERSION: u16 = 1;
+const FORMAT_MAGIC: [u8; 4] = *b"WFST";
+
+/// An error encountered while reading, writing, or validating FST data.
 #[derive(Debug)]
 pub struct IOError {
     pub message: String,
 }
 
-impl<T: Error> From<T> for IOError {
-    fn from(e: T) -> IOError {
-        IOError {
-            message: format!("Format error: {}", e),
+impl IOError {
+    /// Creates an I/O-format error with the supplied message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
         }
+    }
+
+    fn from_error(error: impl Error) -> Self {
+        Self::new(format!("Format error: {error}"))
     }
 }
 
+impl fmt::Display for IOError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for IOError {}
+
+impl From<std::io::Error> for IOError {
+    fn from(error: std::io::Error) -> Self {
+        Self::from_error(error)
+    }
+}
+
+impl From<ParseIntError> for IOError {
+    fn from(error: ParseIntError) -> Self {
+        Self::from_error(error)
+    }
+}
+
+impl From<FstError> for IOError {
+    fn from(error: FstError) -> Self {
+        Self::from_error(error)
+    }
+}
+
+/// The decoded outer envelope of a versioned WFST serialization.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct IOWrapper {
-    pub tid: String,
+    magic: [u8; 4],
+    pub format_version: u16,
+    pub type_tag: String,
     pub data: Vec<u8>,
 }
 
-pub fn serialise<T: Serialize + 'static>(d: &T) -> Result<Vec<u8>, IOError> {
-    let wrapped = IOWrapper {
-        tid: format!("{:?}", TypeId::of::<T>()),
-        data: encode(d)?,
-    };
-    encode(&wrapped)
+/// Assigns an explicit, stable wire-format identifier to a serialized type.
+///
+/// Implementations should return a unique identifier that does not change
+/// between compatible releases. A type tag identifies the data schema; it
+/// does not itself provide schema migration.
+pub trait StableTypeTag {
+    fn stable_type_tag() -> String;
 }
 
-pub fn deserialise_wrapper(d: &Vec<u8>) -> Result<IOWrapper, IOError> {
-    decode(d)
-}
-
-pub fn deserialise<T: DeserializeOwned + 'static>(d: &Vec<u8>) -> Result<T, IOError> {
-    let wrapped: IOWrapper = decode(d)?;
-
-    if wrapped.tid == format!("{:?}", TypeId::of::<T>()) {
-        decode(&wrapped.data)
-    } else {
-        Err(IOError {
-            message: format!("IO error: wrong type"),
-        })
+impl<T: Float<T>> StableTypeTag for TropicalWeight<T> {
+    fn stable_type_tag() -> String {
+        format!("wfst.weight.tropical.{}", T::get_precision())
     }
 }
 
-pub fn encode<T: Serialize>(d: &T) -> Result<Vec<u8>, IOError> {
-    Ok(bincode::serde::encode_to_vec(
-        d,
-        bincode::config::standard(),
-    )?)
+impl<T: Float<T>> StableTypeTag for LogWeight<T> {
+    fn stable_type_tag() -> String {
+        format!("wfst.weight.log.{}", T::get_precision())
+    }
 }
 
-pub fn decode<T: DeserializeOwned>(d: &[u8]) -> Result<T, IOError> {
-    let (value, _) = bincode::serde::decode_from_slice(d, bincode::config::standard())?;
+impl<T: Float<T>> StableTypeTag for MinmaxWeight<T> {
+    fn stable_type_tag() -> String {
+        format!("wfst.weight.minmax.{}", T::get_precision())
+    }
+}
+
+impl<W: Weight + StableTypeTag> StableTypeTag for VecFst<W> {
+    fn stable_type_tag() -> String {
+        format!("wfst.vecfst.v1/{}", W::stable_type_tag())
+    }
+}
+
+/// Serializes a value in the versioned WFST envelope.
+///
+/// The type must implement [`StableTypeTag`]. The resulting bytes include a
+/// signature, format version, type tag, and encoded value.
+pub fn serialise<T: Serialize + StableTypeTag>(value: &T) -> Result<Vec<u8>, IOError> {
+    let wrapper = IOWrapper {
+        magic: FORMAT_MAGIC,
+        format_version: FORMAT_VERSION,
+        type_tag: T::stable_type_tag(),
+        data: encode(value)?,
+    };
+    encode(&wrapper)
+}
+
+/// Decodes and validates the serialization envelope without decoding its payload.
+pub fn deserialise_wrapper(data: &[u8]) -> Result<IOWrapper, IOError> {
+    let wrapper: IOWrapper = decode(data)?;
+    if wrapper.magic != FORMAT_MAGIC {
+        return Err(IOError::new("IO error: invalid WFST file signature"));
+    }
+    if wrapper.format_version != FORMAT_VERSION {
+        return Err(IOError::new(format!(
+            "IO error: unsupported format version {}",
+            wrapper.format_version
+        )));
+    }
+    Ok(wrapper)
+}
+
+/// Deserializes a value after checking its signature, version, and stable type tag.
+pub fn deserialise<T: DeserializeOwned + StableTypeTag>(data: &[u8]) -> Result<T, IOError> {
+    let wrapper = deserialise_wrapper(data)?;
+    let expected_tag = T::stable_type_tag();
+    if wrapper.type_tag != expected_tag {
+        return Err(IOError::new(format!(
+            "IO error: expected type '{expected_tag}', found '{}'",
+            wrapper.type_tag
+        )));
+    }
+    decode(&wrapper.data)
+}
+
+/// Encodes a value with bincode's standard configuration.
+///
+/// This low-level helper does not add the WFST signature, version, or type
+/// tag. Use [`serialise`] when writing a complete versioned FST file.
+pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, IOError> {
+    bincode::serde::encode_to_vec(value, bincode::config::standard()).map_err(IOError::from_error)
+}
+
+/// Decodes a value and rejects any trailing bytes.
+///
+/// This low-level helper does not validate a WFST envelope or type tag.
+pub fn decode<T: DeserializeOwned>(data: &[u8]) -> Result<T, IOError> {
+    let (value, consumed) = bincode::serde::decode_from_slice(data, bincode::config::standard())
+        .map_err(IOError::from_error)?;
+    if consumed != data.len() {
+        return Err(IOError::new(
+            "Format error: trailing bytes after serialized value",
+        ));
+    }
     Ok(value)
 }
 
@@ -82,6 +185,9 @@ pub fn decode<T: DeserializeOwned>(d: &[u8]) -> Result<T, IOError> {
 ///
 /// If a symbol table is provided, labels are looked up in that table;
 /// otherwise labels must be integers.
+///
+/// The destination FST must be empty. Sparse external state IDs are compacted
+/// into contiguous IDs, and the first state mentioned becomes the start state.
 pub fn from_fsm_format<T, W, F, R>(
     mut fst: F,
     reader: R,
@@ -90,13 +196,17 @@ pub fn from_fsm_format<T, W, F, R>(
 ) -> Result<F, IOError>
 where
     T: Float<T> + FromStr,
-    T::Err: Error + Debug,
+    T::Err: Error,
     W: FloatWeight<T>,
-    F: MutableFst<W>,
+    F: ExpandedFst<W> + MutableFst<W>,
     R: BufRead,
 {
+    if fst.get_numstates() != 0 {
+        return Err(IOError::new("Format error: destination FST must be empty"));
+    }
+
     let mut start_state = None;
-    let mut max_state = 0;
+    let mut mentioned_states = HashSet::new();
     let mut arcs = Vec::new();
     let mut final_states = HashMap::new();
 
@@ -104,9 +214,7 @@ where
         let line = line?;
         let fields: Vec<_> = line.split_whitespace().collect();
         if fields.is_empty() {
-            return Err(IOError {
-                message: "Format error: wrong number of fields".to_owned(),
-            });
+            continue;
         }
 
         match fields.len() {
@@ -115,9 +223,9 @@ where
                 let weight = if fields.len() == 1 {
                     W::one()
                 } else {
-                    W::new(Some(fields[1].parse()?))
+                    W::new(Some(fields[1].parse().map_err(IOError::from_error)?))
                 };
-                max_state = max_state.max(state);
+                mentioned_states.insert(state);
                 final_states.insert(state, weight);
                 start_state.get_or_insert(state);
             }
@@ -129,173 +237,178 @@ where
                 let weight = if fields.len() == 4 {
                     W::one()
                 } else {
-                    W::new(Some(fields[4].parse()?))
+                    W::new(Some(fields[4].parse().map_err(IOError::from_error)?))
                 };
-                max_state = max_state.max(source).max(target);
+                mentioned_states.insert(source);
+                mentioned_states.insert(target);
                 start_state.get_or_insert(source);
                 arcs.push((source, target, ilabel, olabel, weight));
             }
-            _ => {
-                return Err(IOError {
-                    message: "Format error: wrong number of fields".to_owned(),
-                });
-            }
+            _ => return Err(IOError::new("Format error: wrong number of fields")),
         }
     }
 
-    let start_state = start_state.ok_or_else(|| IOError {
-        message: "Format error: input contains no states".to_owned(),
-    })?;
-    for state in 0..=max_state {
+    let start_state =
+        start_state.ok_or_else(|| IOError::new("Format error: input contains no states"))?;
+    let mut state_ids = mentioned_states.into_iter().collect::<Vec<_>>();
+    state_ids.sort_unstable();
+    let state_map = state_ids
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(index, external_id)| (external_id, StateId::new(index)))
+        .collect::<HashMap<_, _>>();
+    for &state in &state_ids {
         fst.add_state(final_states.remove(&state).unwrap_or_else(W::zero));
     }
-    fst.set_start(start_state);
+    fst.set_start(state_map[&start_state])?;
     for (source, target, ilabel, olabel, weight) in arcs {
-        fst.add_arc(source, target, ilabel, olabel, weight);
+        fst.add_arc(
+            state_map[&source],
+            state_map[&target],
+            ilabel,
+            olabel,
+            weight,
+        )?;
     }
     Ok(fst)
 }
 
 fn parse_label(label: &str, symbols: Option<&HashMap<String, usize>>) -> Result<usize, IOError> {
     match symbols {
-        Some(symbols) => symbols.get(label).copied().ok_or_else(|| IOError {
-            message: format!("Input error: symbol table does not contain '{label}'"),
-        }),
+        Some(symbols) => symbols
+            .get(label)
+            .copied()
+            .ok_or_else(|| IOError::new(format!("Input error: symbol table lacks '{label}'"))),
         None => Ok(label.parse()?),
     }
+}
+
+/// Loads a contiguous symbol table from an OpenFst-style text file.
+///
+/// Each non-empty line must contain a symbol and a numeric index, starting at
+/// zero with no gaps or duplicate indices.
+pub fn load_symbol_table(path: impl AsRef<Path>) -> Result<Vec<String>, IOError> {
+    let file = File::open(path)?;
+    let mut entries = HashMap::new();
+    let mut max_index = None;
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.is_empty() {
+            continue;
+        }
+        if fields.len() != 2 {
+            return Err(IOError::new("Format error: wrong number of symbol fields"));
+        }
+        let index = fields[1].parse::<usize>()?;
+        if entries.insert(index, fields[0].to_owned()).is_some() {
+            return Err(IOError::new(format!(
+                "Format error: duplicate symbol index {index}"
+            )));
+        }
+        max_index = Some(max_index.map_or(index, |max: usize| max.max(index)));
+    }
+
+    let Some(max_index) = max_index else {
+        return Ok(Vec::new());
+    };
+    let symbol_count = max_index
+        .checked_add(1)
+        .ok_or_else(|| IOError::new("Format error: symbol index is too large"))?;
+    if entries.len() != symbol_count {
+        return Err(IOError::new(
+            "Format error: symbol indices must be contiguous starting at zero",
+        ));
+    }
+    let mut symbols = vec![String::new(); symbol_count];
+    for (index, symbol) in entries {
+        symbols[index] = symbol;
+    }
+    Ok(symbols)
+}
+
+/// Writes symbols to an OpenFst-style text file with their numeric indices.
+pub fn save_symbol_table(
+    path: impl AsRef<Path>,
+    symbols: impl IntoIterator<Item = String>,
+) -> Result<(), IOError> {
+    let mut file = File::create(path)?;
+    for (index, symbol) in symbols.into_iter().enumerate() {
+        writeln!(file, "{symbol}\t{index}")?;
+    }
+    Ok(())
 }
 
 #[macro_export]
 macro_rules! wfstio_autodeserialise_apply {
     ($buf:ident, $fst:ident, $e:expr) => {
-        //expression -> Result<(), IOError>
-        match wfst::wfst_io::deserialise_wrapper(&$buf) {
-            Ok(w) => {
-                if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f64>,
-                            >,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f64>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
+        match $crate::wfst_io::deserialise_wrapper(&$buf) {
+            Err(error) => Err(error),
+            Ok(wrapper) => match wrapper.type_tag.as_str() {
+                "wfst.vecfst.v1/wfst.weight.tropical.64" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<
+                            $crate::semiring::floatweight::TropicalWeight<f64>,
+                        >,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
                     }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f64>>,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::LogWeight<f64>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>>,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::MinmaxWeight<f64>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f32>,
-                            >,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f32>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f32>>,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::LogWeight<f32>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>>,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::MinmaxWeight<f32>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else {
-                    Err(IOError {
-                        message: format!("IO error: Fst type not recognised"),
-                    })
                 }
-            }
-            Err(e) => Err(IOError { message: e.message }),
+                "wfst.vecfst.v1/wfst.weight.log.64" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<$crate::semiring::floatweight::LogWeight<f64>>,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                "wfst.vecfst.v1/wfst.weight.minmax.64" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<$crate::semiring::floatweight::MinmaxWeight<f64>>,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                "wfst.vecfst.v1/wfst.weight.tropical.32" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<
+                            $crate::semiring::floatweight::TropicalWeight<f32>,
+                        >,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                "wfst.vecfst.v1/wfst.weight.log.32" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<$crate::semiring::floatweight::LogWeight<f32>>,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                "wfst.vecfst.v1/wfst.weight.minmax.32" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<$crate::semiring::floatweight::MinmaxWeight<f32>>,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                _ => Err($crate::wfst_io::IOError::new(format!(
+                    "IO error: unsupported FST type '{}'",
+                    wrapper.type_tag
+                ))),
+            },
         }
     };
 }
@@ -303,96 +416,54 @@ macro_rules! wfstio_autodeserialise_apply {
 #[macro_export]
 macro_rules! wfstio_autodeserialise_apply_naturalless {
     ($buf:ident, $fst:ident, $e:expr) => {
-        //expression -> Result<(), IOError>
-        match wfst::wfst_io::deserialise_wrapper(&$buf) {
-            Ok(w) => {
-                if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f64>,
-                            >,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f64>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
+        match $crate::wfst_io::deserialise_wrapper(&$buf) {
+            Err(error) => Err(error),
+            Ok(wrapper) => match wrapper.type_tag.as_str() {
+                "wfst.vecfst.v1/wfst.weight.tropical.64" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<
+                            $crate::semiring::floatweight::TropicalWeight<f64>,
+                        >,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
                     }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>>,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::MinmaxWeight<f64>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f32>,
-                            >,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::TropicalWeight<f32>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else if w.tid
-                    == format!(
-                        "{:?}",
-                        TypeId::of::<
-                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>>,
-                        >()
-                    )
-                {
-                    match wfst::wfst_io::decode(&w.data) {
-                        Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<
-                                wfst::semiring::floatweight::MinmaxWeight<f32>,
-                            > = f;
-                            $e
-                        }
-                        Err(e) => Err(IOError {
-                            message: format!("{:?}", e),
-                        }),
-                    }
-                } else {
-                    Err(IOError {
-                        message: format!("IO error: Fst type not recognised"),
-                    })
                 }
-            }
-            Err(e) => Err(IOError { message: e.message }),
+                "wfst.vecfst.v1/wfst.weight.minmax.64" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<$crate::semiring::floatweight::MinmaxWeight<f64>>,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                "wfst.vecfst.v1/wfst.weight.tropical.32" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<
+                            $crate::semiring::floatweight::TropicalWeight<f32>,
+                        >,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                "wfst.vecfst.v1/wfst.weight.minmax.32" => {
+                    match $crate::wfst_io::decode::<
+                        $crate::wfst_vec::VecFst<$crate::semiring::floatweight::MinmaxWeight<f32>>,
+                    >(&wrapper.data)
+                    {
+                        Ok($fst) => $e,
+                        Err(error) => Err(error),
+                    }
+                }
+                _ => Err($crate::wfst_io::IOError::new(format!(
+                    "IO error: unsupported FST type '{}'",
+                    wrapper.type_tag
+                ))),
+            },
         }
     };
 }

@@ -70,9 +70,9 @@ fn main() {
     let s1 = fst.add_state(TropicalWeight::zero());
     let s2 = fst.add_state(TropicalWeight::zero());
     let s3 = fst.add_state(TropicalWeight::one());
-    fst.set_start(s0);
+    fst.set_start(s0).unwrap();
     fst.set_isyms(
-        vec![
+        [
             "",
             "versekeringsaandeel",
             "versekering",
@@ -84,7 +84,7 @@ fn main() {
         .map(|x| String::from(*x)),
     );
     fst.set_osyms(
-        vec![
+        [
             "",
             "versekeringsaandeel",
             "versekering",
@@ -95,15 +95,20 @@ fn main() {
         .iter()
         .map(|x| String::from(*x)),
     );
-    fst.add_arc(s0, s3, 1, 1, TropicalWeight::new(Some(0.0)));
-    fst.add_arc(s0, s1, 2, 2, TropicalWeight::new(Some(-1.0)));
-    fst.add_arc(s1, s3, 3, 3, TropicalWeight::new(Some(1.0)));
-    fst.add_arc(s1, s2, 4, 4, TropicalWeight::new(Some(1.0)));
-    fst.add_arc(s2, s3, 5, 5, TropicalWeight::new(Some(-1.0)));
+    fst.add_arc(s0, s3, 1, 1, TropicalWeight::new(Some(0.0)))
+        .unwrap();
+    fst.add_arc(s0, s1, 2, 2, TropicalWeight::new(Some(-1.0)))
+        .unwrap();
+    fst.add_arc(s1, s3, 3, 3, TropicalWeight::new(Some(1.0)))
+        .unwrap();
+    fst.add_arc(s1, s2, 4, 4, TropicalWeight::new(Some(1.0)))
+        .unwrap();
+    fst.add_arc(s2, s3, 5, 5, TropicalWeight::new(Some(-1.0)))
+        .unwrap();
     println!("==============================");
     println!("{:?}", fst);
-    let mut fst2: VecFst<_> = shortest_paths(fst, 1, false);
-    fst2 = connect(fst2);
+    let fst2: VecFst<_> = shortest_paths(fst, 1, false).unwrap();
+    let fst2 = connect(fst2).unwrap();
     println!("==============================");
     println!("{:?}", fst2);
 }

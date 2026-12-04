@@ -1,19 +1,17 @@
-extern crate argparse;
-use argparse::{ArgumentParser, StoreOption, StoreTrue};
+use clap::Parser;
 
 extern crate wfst;
-use wfst::MutableFst;
 use wfst::semiring::float::Float;
 use wfst::semiring::floatweight::{FloatWeight, LogWeight, MinmaxWeight, TropicalWeight};
 use wfst::wfst_vec::VecFst;
+use wfst::{ExpandedFst, MutableFst};
 
-use wfst::wfst_io::{IOError, from_fsm_format, serialise};
+use wfst::wfst_io::{IOError, StableTypeTag, from_fsm_format, load_symbol_table, serialise};
 
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::Debug;
-use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::process::exit;
 use std::str::FromStr;
 
@@ -23,35 +21,41 @@ use serde::de::DeserializeOwned;
 
 const EXCODE_BADINPUT: i32 = 2;
 
-//DEMIT TODO: Remove duplication
-fn load_symtab(symfn: String) -> Result<Vec<String>, IOError> {
-    //Slurp lines to parsed fields (DEMITMEM)
-    let mut fh = File::open(symfn)?;
-    let mut s = String::new();
-    fh.read_to_string(&mut s)?;
-    let mut entries = Vec::new();
-    let mut n: usize = 0;
-    for line in s.lines() {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        if fields.len() != 2 {
-            return Err(IOError {
-                message: format!("Format error: wrong number of fields"),
-            });
-        }
-        let entry = (fields[1].parse::<usize>()?, String::from(fields[0]));
-        if entry.0 > n {
-            n = entry.0;
-        }
-        entries.push(entry)
-    }
-    let mut syms = Vec::with_capacity(n + 1);
-    for _ in 0..n + 1 {
-        syms.push(String::new());
-    }
-    for entry in entries {
-        syms[entry.0] = entry.1;
-    }
-    Ok(syms)
+#[derive(Debug, Parser)]
+#[command(about = "Creates native FSTs from simple text format.")]
+struct Args {
+    #[arg(
+        short = 'i',
+        long = "isymfn",
+        help = "Input-label symbol table filename"
+    )]
+    isymfn: Option<String>,
+    #[arg(
+        short = 'o',
+        long = "osymfn",
+        help = "Output-label symbol table filename"
+    )]
+    osymfn: Option<String>,
+    #[arg(
+        short = 'w',
+        long = "wtype",
+        help = "Weight type: 0 tropical, 1 log, 2 minmax"
+    )]
+    wtype: Option<usize>,
+    #[arg(
+        short = 'I',
+        long = "strsin",
+        help = "Map input labels using the input symbol table"
+    )]
+    mapisyms: bool,
+    #[arg(
+        short = 'O',
+        long = "strsout",
+        help = "Map output labels using the output symbol table"
+    )]
+    maposyms: bool,
+    #[arg(short = 'p', long = "precision", help = "Use 64-bit weight precision")]
+    p64: bool,
 }
 
 fn load_set_syms<T, W, F>(
@@ -66,26 +70,23 @@ where
     F: MutableFst<W>,
 {
     if let Some(tempfn) = symfn {
-        match load_symtab(tempfn) {
-            Ok(syms) => {
-                if insym {
-                    fst.set_isyms(syms.clone());
-                } else {
-                    fst.set_osyms(syms.clone());
-                }
-                let symtab: HashMap<String, usize> =
-                    syms.into_iter().enumerate().map(|x| (x.1, x.0)).collect();
-                if mapsyms { Ok(Some(symtab)) } else { Ok(None) }
-            }
-            Err(e) => Err(IOError { message: e.message }),
+        let syms = load_symbol_table(tempfn)?;
+        if insym {
+            fst.set_isyms(syms.clone());
+        } else {
+            fst.set_osyms(syms.clone());
         }
+        let symtab = syms
+            .into_iter()
+            .enumerate()
+            .map(|(index, symbol)| (symbol, index))
+            .collect::<HashMap<_, _>>();
+        if mapsyms { Ok(Some(symtab)) } else { Ok(None) }
     } else {
         if mapsyms {
-            Err(IOError {
-                message: format!(
-                    "CLI Option error: cannot map input symbols without specifying a table file"
-                ),
-            })
+            Err(IOError::new(
+                "CLI Option error: cannot map input symbols without specifying a table file",
+            ))
         } else {
             Ok(None)
         }
@@ -104,7 +105,7 @@ where
     T: Float<T> + FromStr,
     T::Err: Error + Debug,
     W: FloatWeight<T>,
-    F: MutableFst<W>,
+    F: ExpandedFst<W> + MutableFst<W>,
 {
     ////Possibly load/apply symbol tables
     let isymtab = load_set_syms(isymfn, &mut fst, mapisyms, true)?;
@@ -117,7 +118,7 @@ where
     from_fsm_format(fst, stdin.lock(), isymtab.as_ref(), osymtab.as_ref())
 }
 
-fn output<T: Serialize + DeserializeOwned + Debug + 'static>(
+fn output<T: Serialize + DeserializeOwned + Debug + StableTypeTag>(
     t: Result<T, IOError>,
 ) -> Result<(), IOError> {
     ////Output on STDOUT
@@ -130,7 +131,7 @@ fn output<T: Serialize + DeserializeOwned + Debug + 'static>(
             //let ww: T = deserialise(&encoded)?;
             //eprintln!("{:?}\n", ww);
             //////////
-            io::stdout().write(&*encoded).ok();
+            io::stdout().write_all(&encoded)?;
             Ok(())
         }
         Err(e) => Err(e),
@@ -138,70 +139,30 @@ fn output<T: Serialize + DeserializeOwned + Debug + 'static>(
 }
 
 fn main() {
-    //Setup defaults and parse args
-    let mut p64 = false;
-    let mut wtype: Option<usize> = None;
-    let mut mapisyms = false;
-    let mut maposyms = false;
-    let mut isymfn: Option<String> = None;
-    let mut osymfn: Option<String> = None;
-    {
-        // this block limits scope of borrows by ap.refer() method
-        let mut ap = ArgumentParser::new();
-        ap.set_description("Creates native FSTs from simple text format.");
-        ap.refer(&mut isymfn).add_option(
-            &["-i", "--isymfn"],
-            StoreOption,
-            "Input-label symbol table filename",
-        );
-        ap.refer(&mut osymfn).add_option(
-            &["-o", "--osymfn"],
-            StoreOption,
-            "Output-label symbol table filename",
-        );
-        ap.refer(&mut wtype)
-            .add_option(&["-w", "--wtype"], StoreOption, "Select the weight type (semiring) from (0: Tropical, 1: Log, 2: Minmax -- default is 0)");
-        ap.refer(&mut mapisyms).add_option(
-            &["-I", "--strsin"],
-            StoreTrue,
-            "Map input symbols using symbol table (default is to read integer symbols)",
-        );
-        ap.refer(&mut maposyms).add_option(
-            &["-O", "--strsout"],
-            StoreTrue,
-            "Map output symbols using symbol table (default is to read integer symbols)",
-        );
-        ap.refer(&mut p64).add_option(
-            &["-p", "--precision"],
-            StoreTrue,
-            "Use 64-bit precision for weights (default is 32-bit)",
-        );
-        ap.parse_args_or_exit();
-    }
-
-    let semiring = wtype.unwrap_or(0);
-    match if p64 {
+    let args = Args::parse();
+    let semiring = args.wtype.unwrap_or(0);
+    match if args.p64 {
         match semiring {
             0 => output(input(
                 VecFst::<TropicalWeight<f64>>::new(),
-                isymfn,
-                osymfn,
-                mapisyms,
-                maposyms,
+                args.isymfn,
+                args.osymfn,
+                args.mapisyms,
+                args.maposyms,
             )),
             1 => output(input(
                 VecFst::<LogWeight<f64>>::new(),
-                isymfn,
-                osymfn,
-                mapisyms,
-                maposyms,
+                args.isymfn,
+                args.osymfn,
+                args.mapisyms,
+                args.maposyms,
             )),
             2 => output(input(
                 VecFst::<MinmaxWeight<f64>>::new(),
-                isymfn,
-                osymfn,
-                mapisyms,
-                maposyms,
+                args.isymfn,
+                args.osymfn,
+                args.mapisyms,
+                args.maposyms,
             )),
             _ => {
                 eprintln!("Invalid weight type: {:?}", semiring);
@@ -212,24 +173,24 @@ fn main() {
         match semiring {
             0 => output(input(
                 VecFst::<TropicalWeight<f32>>::new(),
-                isymfn,
-                osymfn,
-                mapisyms,
-                maposyms,
+                args.isymfn,
+                args.osymfn,
+                args.mapisyms,
+                args.maposyms,
             )),
             1 => output(input(
                 VecFst::<LogWeight<f32>>::new(),
-                isymfn,
-                osymfn,
-                mapisyms,
-                maposyms,
+                args.isymfn,
+                args.osymfn,
+                args.mapisyms,
+                args.maposyms,
             )),
             2 => output(input(
                 VecFst::<MinmaxWeight<f32>>::new(),
-                isymfn,
-                osymfn,
-                mapisyms,
-                maposyms,
+                args.isymfn,
+                args.osymfn,
+                args.mapisyms,
+                args.maposyms,
             )),
             _ => {
                 eprintln!("Invalid weight type: {:?}", semiring);

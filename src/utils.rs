@@ -49,23 +49,29 @@ impl<K: Hash + Eq> LinkedHashSet<K> {
     }
 }
 
+impl<K: Hash + Eq> Default for LinkedHashSet<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<K: Hash + Eq, S: BuildHasher> LinkedHashSet<K, S> {
     pub fn insert(&mut self, k: K) -> Option<()> {
         self.0.insert(k, ())
     }
 
-    pub fn contains<Q: ?Sized>(&self, k: &Q) -> bool
+    pub fn contains<Q>(&self, k: &Q) -> bool
     where
         K: Borrow<Q>,
-        Q: Eq + Hash,
+        Q: ?Sized + Eq + Hash,
     {
         self.0.contains_key(k)
     }
 
-    pub fn remove<Q: ?Sized>(&mut self, k: &Q) -> Option<()>
+    pub fn remove<Q>(&mut self, k: &Q) -> Option<()>
     where
         K: Borrow<Q>,
-        Q: Eq + Hash,
+        Q: ?Sized + Eq + Hash,
     {
         self.0.remove(k)
     }
@@ -97,10 +103,7 @@ struct ComparatorHeapItem<'a, T, F: 'a + Fn(&T, &T) -> Ordering> {
 impl<'a, T, F: 'a + Fn(&T, &T) -> Ordering> Eq for ComparatorHeapItem<'a, T, F> {}
 impl<'a, T, F: 'a + Fn(&T, &T) -> Ordering> PartialEq for ComparatorHeapItem<'a, T, F> {
     fn eq(&self, other: &Self) -> bool {
-        match self.cmp(other) {
-            Ordering::Equal => true,
-            _ => false,
-        }
+        matches!(self.cmp(other), Ordering::Equal)
     }
 }
 
@@ -147,7 +150,7 @@ impl<'a, T, F: Fn(&T, &T) -> Ordering> ComparatorHeap<'a, T, F> {
         self.heap.reserve(n)
     }
 
-    pub fn peek<'b>(&'b self) -> Option<&'b T> {
+    pub fn peek(&self) -> Option<&T> {
         match self.heap.peek() {
             None => None,
             Some(item) => Some(&item.item),
@@ -164,7 +167,7 @@ impl<'a, T, F: Fn(&T, &T) -> Ordering> ComparatorHeap<'a, T, F> {
     pub fn push(&mut self, item: T) {
         self.heap.push(ComparatorHeapItem {
             compare: self.compare,
-            item: item,
+            item,
         })
     }
 
