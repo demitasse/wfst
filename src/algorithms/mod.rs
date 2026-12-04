@@ -11,13 +11,13 @@
 // and attribution:
 //
 // """
-// Copyright 1999-2012 Carnegie Mellon University.  
-// Portions Copyright 2002 Sun Microsystems, Inc.  
+// Copyright 1999-2012 Carnegie Mellon University.
+// Portions Copyright 2002 Sun Microsystems, Inc.
 // Portions Copyright 2002 Mitsubishi Electric Research Laboratories.
 // All Rights Reserved.  Use is subject to license terms.
-// 
+//
 // See the file "LICENCE.cmusphinx" for information on usage and
-// redistribution of this file, and for a DISCLAIMER OF ALL 
+// redistribution of this file, and for a DISCLAIMER OF ALL
 // WARRANTIES.
 // """
 ////////////////////////////////////////////////////////////////////////////////
@@ -29,8 +29,8 @@
 //   -- We can still improve the implementations here to loosen the
 //      type requirements, e.g. have `reverse` work for any input fst
 //      type.
-use super::semiring::{Weight};
-use super::{ExpandedFst, MutableFst, StateId, Arc};
+use super::semiring::Weight;
+use super::{Arc, ExpandedFst, MutableFst, StateId};
 
 use std::vec::Vec;
 
@@ -39,7 +39,7 @@ use std::vec::Vec;
 /// It adds a new final state with a semiring's "one" final weight and
 /// connects the current final states to it using epsilon transitions
 /// with weight equal to the original final state's weight.
-pub fn extendfinal<W: Weight, F: ExpandedFst<W> + MutableFst<W>> (mut fst: F) -> F {
+pub fn extendfinal<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(mut fst: F) -> F {
     //Collect current final states
     let mut finalstates: Vec<StateId> = Vec::new();
     for i in 0..fst.get_numstates() {
@@ -59,13 +59,13 @@ pub fn extendfinal<W: Weight, F: ExpandedFst<W> + MutableFst<W>> (mut fst: F) ->
 }
 
 /// Undo of the `extendfinal` operation.
-pub fn unextendfinal<W: Weight, F: ExpandedFst<W> + MutableFst<W>> (mut fst: F) -> F {
+pub fn unextendfinal<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(mut fst: F) -> F {
     //Find final state (assuming only one exists)
     let mut finalstate = 0;
     for i in 0..fst.get_numstates() {
         if fst.is_final(i) {
             finalstate = i;
-            break
+            break;
         }
     }
 
@@ -84,7 +84,7 @@ pub fn unextendfinal<W: Weight, F: ExpandedFst<W> + MutableFst<W>> (mut fst: F) 
 /// Reverses an `Fst`: If the input fst transduces string x to y with
 /// weight a, then the reverse transduces the reverse of x to the
 /// reverse of y with weight a.reverse().
-pub fn reverse<W: Weight, F: ExpandedFst<W> + MutableFst<W>, O: MutableFst<W>> (mut ifst: F) -> O {
+pub fn reverse<W: Weight, F: ExpandedFst<W> + MutableFst<W>, O: MutableFst<W>>(mut ifst: F) -> O {
     ifst = extendfinal(ifst);
     //Swap symbol tables
     let mut ofst = O::new();
@@ -105,11 +105,17 @@ pub fn reverse<W: Weight, F: ExpandedFst<W> + MutableFst<W>, O: MutableFst<W>> (
     //Create reversed arcs
     for i in 0..ifst.get_numstates() {
         for arc in ifst.arc_iter(i) {
-            ofst.add_arc(arc.nextstate(), i, arc.ilabel(), arc.olabel(), arc.weight().reverse())
+            ofst.add_arc(
+                arc.nextstate(),
+                i,
+                arc.ilabel(),
+                arc.olabel(),
+                arc.weight().reverse(),
+            )
         }
-    }    
+    }
     ofst
 }
 
-pub mod shortestpath;
 pub mod connect;
+pub mod shortestpath;

@@ -8,16 +8,14 @@
 
 extern crate wfst;
 
+use wfst::algorithms;
 use wfst::semiring::Weight;
 use wfst::semiring::floatweight::TropicalWeight;
-use wfst::{Fst, MutableFst, ExpandedFst, Arc};
+use wfst::wfst_io::{deserialise, deserialise_wrapper, serialise};
 use wfst::wfst_vec::{StdArc, VecFst};
-use wfst::algorithms;
-use wfst::wfst_io::{serialise, deserialise, deserialise_wrapper};
-
+use wfst::{Arc, ExpandedFst, Fst, MutableFst};
 
 fn main() {
-
     let a = StdArc::new(0, 0, TropicalWeight::<f32>::new(Some(12.0000001)), 1);
     let b = StdArc::new(0, 0, TropicalWeight::<f64>::new(Some(12.0000001)), 1);
     let c = b.clone();
@@ -52,48 +50,56 @@ fn main() {
     println!("");
     println!("{:?}", fst);
     println!("");
-    println!("Number of states: {}", fst.get_numstates());    
+    println!("Number of states: {}", fst.get_numstates());
     println!("==============================");
     println!("");
     fst = algorithms::extendfinal(fst);
     println!("");
-    println!("{:?}", fst);    
+    println!("{:?}", fst);
     println!("");
-    println!("Number of states: {}", fst.get_numstates());    
+    println!("Number of states: {}", fst.get_numstates());
     println!("==============================");
     println!("");
     fst = algorithms::unextendfinal(fst);
     println!("");
-    println!("{:?}", fst);    
+    println!("{:?}", fst);
     println!("");
     println!("Number of states: {}", fst.get_numstates());
     println!("==============================");
     println!("reverse()");
     let revfst: VecFst<_> = algorithms::reverse(fst.clone());
     println!("");
-    println!("{:?}", revfst);    
+    println!("{:?}", revfst);
     println!("==============================");
     println!("shortest_distance()");
     let distances = algorithms::shortestpath::shortest_distance(fst.clone());
     println!("");
-    println!("{:?}", distances);    
+    println!("{:?}", distances);
     println!("==============================");
     println!("shortest_paths()");
     let newfst: VecFst<_> = algorithms::shortestpath::shortest_paths(fst, 1, false);
     println!("");
     println!("{:?}", newfst);
     println!("==============================");
-    
+
     let mut fst = VecFst::<TropicalWeight<f32>>::new();
     let s0 = fst.add_state(TropicalWeight::<f32>::zero());
     let s1 = fst.add_state(TropicalWeight::<f32>::zero());
-    let s2 = fst.add_state(TropicalWeight::<f32>::one());//new(Some(0.4)));
+    let s2 = fst.add_state(TropicalWeight::<f32>::one()); //new(Some(0.4)));
     fst.set_start(s0);
     fst.add_arc(s0, s1, 1, 4, TropicalWeight::<f32>::one());
     fst.add_arc(s1, s2, 2, 5, TropicalWeight::<f32>::new(Some(0.4)));
     fst.add_arc(s1, s2, 3, 6, TropicalWeight::<f32>::zero());
-    fst.set_isyms(vec!("<eps>", "a", "b", "c").iter().map(|x| String::from(*x)));
-    fst.set_osyms(vec!("<eps>", "", "", "", "x", "y", "z").iter().map(|x| String::from(*x)));
+    fst.set_isyms(
+        vec!["<eps>", "a", "b", "c"]
+            .iter()
+            .map(|x| String::from(*x)),
+    );
+    fst.set_osyms(
+        vec!["<eps>", "", "", "", "x", "y", "z"]
+            .iter()
+            .map(|x| String::from(*x)),
+    );
     println!("{}", fst);
     println!("==============================");
     let a = serialise(&fst).unwrap();

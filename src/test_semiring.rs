@@ -28,21 +28,20 @@
 // """
 
 extern crate rand;
-use rand::{SeedableRng};
-use rand::rngs::{StdRng};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 use std::fmt::Debug;
 
 extern crate wfst;
+use wfst::semiring::floatweight::*;
 use wfst::semiring::test::{RandomWeight, RandomWeightGenerator};
 use wfst::semiring::*;
-use wfst::semiring::floatweight::*;
 
 extern crate serde;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 extern crate bincode;
-use bincode::{serialize, deserialize};
 
 // Tests (plus, times, zero, one) defines a commutative semiring.
 fn test_semiring1<T: Weight + Semiring + Commutative>(w1: &T, w2: &T, w3: &T) {
@@ -52,7 +51,10 @@ fn test_semiring1<T: Weight + Semiring + Commutative>(w1: &T, w2: &T, w3: &T) {
 
     // Checks that the operations are associative.
     assert!(w1.plus(&w2.plus(w3)).approx_eq(&w1.plus(w2).plus(w3), None));
-    assert!(w1.times(&w2.times(w3)).approx_eq(&w1.times(w2).times(w3), None));
+    assert!(
+        w1.times(&w2.times(w3))
+            .approx_eq(&w1.times(w2).times(w3), None)
+    );
 
     // Checks the identity elements.
     assert!(w1.plus(&T::zero()).eq(w1));
@@ -74,7 +76,7 @@ fn test_semiring1<T: Weight + Semiring + Commutative>(w1: &T, w2: &T, w3: &T) {
     // Checks zero() is the annihilator.
     assert!(w1.times(&T::zero()).eq(&T::zero()));
     assert!(T::zero().times(w1).eq(&T::zero()));
-    
+
     // Check power(w, 0) is one()
     assert!(power(w1, 0).eq(&T::one()));
 
@@ -85,8 +87,15 @@ fn test_semiring1<T: Weight + Semiring + Commutative>(w1: &T, w2: &T, w3: &T) {
     assert!(power(w1, 3).eq(&w1.times(&w1.times(w1))));
 
     // Checks distributivity.
-    assert!(w1.times(&w2.plus(w3)).approx_eq(&w1.times(w2).plus(&w1.times(w3)), None)); //LeftSemiring
-    assert!(w1.plus(w2).times(w3).approx_eq(&w1.times(w3).plus(&w2.times(w3)), None)); //RightSemiring
+    assert!(
+        w1.times(&w2.plus(w3))
+            .approx_eq(&w1.times(w2).plus(&w1.times(w3)), None)
+    ); //LeftSemiring
+    assert!(
+        w1.plus(w2)
+            .times(w3)
+            .approx_eq(&w1.times(w3).plus(&w2.times(w3)), None)
+    ); //RightSemiring
 }
 
 fn test_semiring2<T: Weight + Idempotent + Path>(w1: &T, w2: &T) {
@@ -111,7 +120,10 @@ fn test_division<T: Weight + Semiring + Commutative>(w1: &T, w2: &T) {
     if d.is_member() {
         assert!(p.approx_eq(&d.times(w2), None));
     }
-    assert!(!w1.divide(&T::none(), Some(DivideType::Divright)).is_member());
+    assert!(
+        !w1.divide(&T::none(), Some(DivideType::Divright))
+            .is_member()
+    );
     assert!(!T::none().divide(w1, Some(DivideType::Divright)).is_member());
 
     //Commutative
@@ -125,7 +137,7 @@ fn test_reverse<T: Weight>(w1: &T, w2: &T) {
     let rw1 = w1.reverse();
     let rw2 = w2.reverse();
 
-    assert!(rw1.reverse().eq(w1)); 
+    assert!(rw1.reverse().eq(w1));
     assert!(w1.plus(w2).reverse().eq(&rw1.plus(&rw2)));
     assert!(w1.times(w2).reverse().eq(&rw1.times(&rw2)));
 }
@@ -145,8 +157,9 @@ fn test_equality<T: Weight>(w1: &T, w2: &T, w3: &T) {
 }
 
 fn test_io<T: Weight + Serialize + DeserializeOwned>(w1: &T) {
-    let encoded = serialize(w1).unwrap();
-    let ww = deserialize(&encoded).unwrap();
+    let encoded = bincode::serde::encode_to_vec(w1, bincode::config::standard()).unwrap();
+    let (ww, _) =
+        bincode::serde::decode_from_slice::<T, _>(&encoded, bincode::config::standard()).unwrap();
     assert!(w1.eq(&ww));
 }
 
@@ -158,9 +171,20 @@ fn test_clone<T: Weight>(w1: &T) {
 // Test a variety of identities and properties that must hold for the
 // Weight implementation to be well-defined.  Note in the tests we use
 // approx_eq() rather than == where the weights might be inexact.
-fn test12<T: RandomWeight + Semiring + Commutative + Idempotent + Path + Debug + Serialize + DeserializeOwned>(rng: &mut StdRng,
-                                                                                                               n_iterations: u32,
-                                                                                                               test_div: bool) {
+fn test12<
+    T: RandomWeight
+        + Semiring
+        + Commutative
+        + Idempotent
+        + Path
+        + Debug
+        + Serialize
+        + DeserializeOwned,
+>(
+    rng: &mut StdRng,
+    n_iterations: u32,
+    test_div: bool,
+) {
     for _ in 0..n_iterations {
         let w1 = rng.genweight::<T>(true);
         let w2 = rng.genweight::<T>(true);
@@ -177,9 +201,11 @@ fn test12<T: RandomWeight + Semiring + Commutative + Idempotent + Path + Debug +
     }
 }
 
-fn test1<T: RandomWeight + Semiring + Commutative + Debug + Serialize + DeserializeOwned>(rng: &mut StdRng,
-                                                                                          n_iterations: u32,
-                                                                                          test_div: bool) {
+fn test1<T: RandomWeight + Semiring + Commutative + Debug + Serialize + DeserializeOwned>(
+    rng: &mut StdRng,
+    n_iterations: u32,
+    test_div: bool,
+) {
     for _ in 0..n_iterations {
         let w1 = rng.genweight::<T>(true);
         let w2 = rng.genweight::<T>(true);
@@ -194,7 +220,6 @@ fn test1<T: RandomWeight + Semiring + Commutative + Debug + Serialize + Deserial
         test_clone(&w1);
     }
 }
-    
 
 fn main() {
     let seed: u64 = 777;
@@ -224,6 +249,6 @@ fn main() {
     println!("Testing `MinmaxWeight<f64>`:");
     test12::<MinmaxWeight<f64>>(&mut rng, n_iterations, true);
     println!("============================================================\n");
-    
+
     println!("TESTS PASSED");
 }

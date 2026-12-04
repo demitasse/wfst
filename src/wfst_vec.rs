@@ -12,14 +12,14 @@
 //! intended use.
 
 extern crate serde;
-use self::serde::{Serialize, Deserialize};
+use self::serde::{Deserialize, Serialize};
 
-use super::*;
 use super::semiring::Weight;
+use super::*;
 
+use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
-use std::cell::RefCell;
 
 ////////// ARC
 #[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
@@ -32,10 +32,12 @@ pub struct StdArc<W: Weight> {
 
 impl<W: Weight> StdArc<W> {
     pub fn new(i: Label, o: Label, w: W, s: StateId) -> Self {
-        StdArc { ilabel: i,
-                 olabel: o,
-                 weight: w,
-                 nextstate: s }
+        StdArc {
+            ilabel: i,
+            olabel: o,
+            weight: w,
+            nextstate: s,
+        }
     }
 }
 
@@ -69,11 +71,10 @@ impl<W: Weight> Arc<W> for Rc<RefCell<StdArc<W>>> {
     }
 }
 
-
 #[derive(Debug)]
 pub struct VecArcIterator<W: Weight> {
     state: Rc<RefCell<VecState<W>>>,
-    arcindex: usize
+    arcindex: usize,
 }
 
 impl<W: Weight> Iterator for VecArcIterator<W> {
@@ -91,25 +92,26 @@ impl<W: Weight> Iterator for VecArcIterator<W> {
     }
 }
 
-
 ////////// STATE
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VecState<W: Weight> {
     finalweight: W,
-    arcs: Vec<Rc<RefCell<StdArc<W>>>>
+    arcs: Vec<Rc<RefCell<StdArc<W>>>>,
 }
 
 impl<W: Weight> VecState<W> {
     fn new(finalweight: W) -> VecState<W> {
-        VecState { finalweight: finalweight,
-                   arcs: Vec::new() }
+        VecState {
+            finalweight: finalweight,
+            arcs: Vec::new(),
+        }
     }
 }
 
 ////////// FST
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VecFst<W: Weight> {
-    states: Vec<Rc<RefCell<VecState<W>>>>,   //we need to make sure that element indexes are always consistent with arcs
+    states: Vec<Rc<RefCell<VecState<W>>>>, //we need to make sure that element indexes are always consistent with arcs
     startstate: Option<usize>,
     isyms: Option<Vec<String>>,
     osyms: Option<Vec<String>>,
@@ -117,10 +119,12 @@ pub struct VecFst<W: Weight> {
 
 impl<W: Weight> VecFst<W> {
     pub fn new() -> Self {
-        VecFst { states: Vec::new(),
-                 startstate: None,
-                 isyms: None,
-                 osyms: None }
+        VecFst {
+            states: Vec::new(),
+            startstate: None,
+            isyms: None,
+            osyms: None,
+        }
     }
 }
 
@@ -138,8 +142,10 @@ impl<W: Weight> Fst<W> for VecFst<W> {
     }
 
     fn arc_iter(&self, id: StateId) -> Self::Iter {
-        VecArcIterator { state: self.states[id].clone(),
-                         arcindex: 0 }
+        VecArcIterator {
+            state: self.states[id].clone(),
+            arcindex: 0,
+        }
     }
 
     fn get_isyms(&self) -> Option<Self::Symtab> {
@@ -155,7 +161,7 @@ impl<W: Weight> Fst<W> for VecFst<W> {
     }
 }
 
-impl<W: Weight> MutableFst<W> for VecFst<W> {  
+impl<W: Weight> MutableFst<W> for VecFst<W> {
     fn new() -> Self {
         VecFst::new()
     }
@@ -167,7 +173,8 @@ impl<W: Weight> MutableFst<W> for VecFst<W> {
 
     fn add_state(&mut self, finalweight: W) -> StateId {
         let id = self.states.len();
-        self.states.push(Rc::new(RefCell::new(VecState::new(finalweight))));
+        self.states
+            .push(Rc::new(RefCell::new(VecState::new(finalweight))));
         id
     }
 
@@ -194,7 +201,7 @@ impl<W: Weight> MutableFst<W> for VecFst<W> {
         }
     }
 
-    fn del_states<T: IntoIterator<Item=StateId>>(&mut self, states: T) {
+    fn del_states<T: IntoIterator<Item = StateId>>(&mut self, states: T) {
         let mut v: Vec<_> = states.into_iter().collect();
         v.sort();
         for j in (0..v.len()).rev() {
@@ -202,13 +209,22 @@ impl<W: Weight> MutableFst<W> for VecFst<W> {
         }
     }
 
-    fn add_arc(&mut self, source: StateId, target: StateId, ilabel: Label, olabel: Label, weight: W) {
+    fn add_arc(
+        &mut self,
+        source: StateId,
+        target: StateId,
+        ilabel: Label,
+        olabel: Label,
+        weight: W,
+    ) {
         assert!(source < self.states.len());
         assert!(target < self.states.len());
         self.states[source]
             .borrow_mut()
             .arcs
-            .push(Rc::new(RefCell::new(StdArc::new(ilabel, olabel, weight, target))))
+            .push(Rc::new(RefCell::new(StdArc::new(
+                ilabel, olabel, weight, target,
+            ))))
     }
 
     fn set_finalweight(&mut self, id: StateId, finalweight: W) {
@@ -216,7 +232,7 @@ impl<W: Weight> MutableFst<W> for VecFst<W> {
         self.states[id].borrow_mut().finalweight = finalweight;
     }
 
-    fn set_isyms<T: IntoIterator<Item=String>>(&mut self, symtab: T) {
+    fn set_isyms<T: IntoIterator<Item = String>>(&mut self, symtab: T) {
         let mut v = Vec::new();
         for s in symtab {
             v.push(s)
@@ -224,7 +240,7 @@ impl<W: Weight> MutableFst<W> for VecFst<W> {
         self.isyms = Some(v)
     }
 
-    fn set_osyms<T: IntoIterator<Item=String>>(&mut self, symtab: T) {
+    fn set_osyms<T: IntoIterator<Item = String>>(&mut self, symtab: T) {
         let mut v = Vec::new();
         for s in symtab {
             v.push(s)
@@ -241,7 +257,7 @@ impl<W: Weight> MutableFst<W> for VecFst<W> {
     }
 }
 
-impl<W: Weight> ExpandedFst<W> for VecFst<W> {  
+impl<W: Weight> ExpandedFst<W> for VecFst<W> {
     fn get_numstates(&self) -> usize {
         self.states.len()
     }
@@ -256,13 +272,21 @@ impl<W: Weight + fmt::Display> fmt::Display for VecFst<W> {
                 s.push_str(&format!("{}\t{}", i, state.arcs[j].borrow().nextstate));
                 //String input label if mapping exists (output `_` if map not complete)
                 if let Some(ref syms) = f.isyms {
-                    s.push_str(&format!("\t{}", syms.get(state.arcs[j].borrow().ilabel).unwrap_or(&String::from("_"))));
+                    s.push_str(&format!(
+                        "\t{}",
+                        syms.get(state.arcs[j].borrow().ilabel)
+                            .unwrap_or(&String::from("_"))
+                    ));
                 } else {
                     s.push_str(&format!("\t{}", state.arcs[j].borrow().ilabel));
                 }
                 //String output label if mapping exists (output `_` if map not complete)
                 if let Some(ref syms) = f.osyms {
-                    s.push_str(&format!("\t{}", syms.get(state.arcs[j].borrow().olabel).unwrap_or(&String::from("_"))));
+                    s.push_str(&format!(
+                        "\t{}",
+                        syms.get(state.arcs[j].borrow().olabel)
+                            .unwrap_or(&String::from("_"))
+                    ));
                 } else {
                     s.push_str(&format!("\t{}", state.arcs[j].borrow().olabel));
                 }
@@ -272,7 +296,7 @@ impl<W: Weight + fmt::Display> fmt::Display for VecFst<W> {
                     s.push_str(&format!("\n"));
                 } else {
                     s.push_str(&format!("\t{}\n", *weight));
-                }         
+                }
             }
             if f.is_final(i) {
                 s.push_str(&format!("{}", i));
@@ -295,7 +319,7 @@ impl<W: Weight + fmt::Display> fmt::Display for VecFst<W> {
         for i in 0..self.states.len() {
             if !self.startstate.is_none() {
                 if i == self.startstate.unwrap() {
-                    continue
+                    continue;
                 }
             }
             s = helper(self, i, s);
