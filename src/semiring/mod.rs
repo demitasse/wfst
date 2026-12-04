@@ -35,7 +35,7 @@ pub trait Weight: PartialEq + Clone + Debug {
 pub enum DivideType {
     Divleft,
     Divright,
-    Divany
+    Divany,
 }
 
 /// ∀ a,b,c: c ⊗ (a ⊕ b) = (c ⊗ a) ⊕ (c ⊗ b)
@@ -51,7 +51,6 @@ pub trait Idempotent {}
 /// ∀ a,b: a ⊕ b = a ∨ a ⊕ b = b
 pub trait Path {}
 
-
 // *Natural Order* by definition:
 //                              a <= b iff a + b = a
 // Is a negative partial order iff the semiring is Idempotent and
@@ -60,10 +59,10 @@ pub trait Path {}
 // See Mehryar Mohri, "Semiring Framework and Algorithms for
 // Shortest-Distance Problems", Journal of Automata, Languages and
 // Combinatorics 7(3):321-350, 2002.
-pub trait NaturalLess: Weight + Idempotent + Path { //Path?
+pub trait NaturalLess: Weight + Idempotent + Path {
+    //Path?
     fn natural_less(&self, rhs: &Self) -> bool;
 }
-
 
 /// Power is the iterated product for arbitrary semirings such that
 /// Power(w, 0) is One() for the semiring, and
@@ -75,7 +74,6 @@ pub fn power<T: Weight>(w: &T, n: u8) -> T {
     }
     result
 }
-
 
 pub mod float;
 pub mod floatweight;

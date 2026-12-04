@@ -9,15 +9,14 @@
 //! This module implements the Float trait which abstracts float types
 //! for use in Weight. Not generally used directly.
 
-use std::fmt::{Debug};
+use std::fmt::Debug;
 use std::ops::{Add, Sub};
-use std::{f64, f32};
 
 // Used to implement `approx_eq()` and `quantize()`
 const DEFAULT_DELTA: f32 = 1.0 / 1024.0;
 
 // Internal float trait for our implementations over either f32 or f64
-pub trait Float<T>: Debug + Clone + PartialOrd + Add<Output=T> + Sub<Output=T> {
+pub trait Float<T>: Debug + Clone + PartialOrd + Add<Output = T> + Sub<Output = T> {
     fn zero() -> T;
     fn one() -> T;
     fn nan() -> T;
@@ -26,16 +25,26 @@ pub trait Float<T>: Debug + Clone + PartialOrd + Add<Output=T> + Sub<Output=T> {
     fn logexp(self) -> T;
     fn approx_eq(self, rhs: T, delta: Option<f32>) -> bool;
     fn quantize(self, delta: Option<f32>) -> T;
-    fn from_u32(u32) -> T;
+    fn from_u32(_: u32) -> T;
     fn get_precision() -> &'static str;
 }
 
 impl Float<f64> for f64 {
-    fn zero() -> f64 { 0.0 }
-    fn one() -> f64 { 1.0 }
-    fn nan() -> f64 { f64::NAN }
-    fn infty() -> f64 { f64::INFINITY }
-    fn neg_infty() -> f64 { f64::NEG_INFINITY }
+    fn zero() -> f64 {
+        0.0
+    }
+    fn one() -> f64 {
+        1.0
+    }
+    fn nan() -> f64 {
+        f64::NAN
+    }
+    fn infty() -> f64 {
+        f64::INFINITY
+    }
+    fn neg_infty() -> f64 {
+        f64::NEG_INFINITY
+    }
 
     fn logexp(self) -> f64 {
         (1.0 + (-self).exp()).ln()
@@ -56,10 +65,7 @@ impl Float<f64> for f64 {
         } else {
             DEFAULT_DELTA as f64
         };
-        if self == f64::NEG_INFINITY ||
-            self == f64::INFINITY ||
-            self == f64::NAN
-        {
+        if self == f64::NEG_INFINITY || self == f64::INFINITY || self.is_nan() {
             self
         } else {
             (self / d + 0.5).floor() * d
@@ -76,11 +82,21 @@ impl Float<f64> for f64 {
 }
 
 impl Float<f32> for f32 {
-    fn zero() -> f32 { 0.0 }
-    fn one() -> f32 { 1.0 }
-    fn nan() -> f32 { f32::NAN }
-    fn infty() -> f32 { f32::INFINITY }
-    fn neg_infty() -> f32 { f32::NEG_INFINITY }
+    fn zero() -> f32 {
+        0.0
+    }
+    fn one() -> f32 {
+        1.0
+    }
+    fn nan() -> f32 {
+        f32::NAN
+    }
+    fn infty() -> f32 {
+        f32::INFINITY
+    }
+    fn neg_infty() -> f32 {
+        f32::NEG_INFINITY
+    }
 
     fn logexp(self) -> f32 {
         (1.0 + (-self).exp()).ln()
@@ -101,10 +117,7 @@ impl Float<f32> for f32 {
         } else {
             DEFAULT_DELTA
         };
-        if self == f32::NEG_INFINITY ||
-            self == f32::INFINITY ||
-            self == f32::NAN
-        {
+        if self == f32::NEG_INFINITY || self == f32::INFINITY || self.is_nan() {
             self
         } else {
             (self / d + 0.5).floor() * d

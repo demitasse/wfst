@@ -33,10 +33,10 @@
 //! `test_semiring.rs` for simple examples of intended use.
 
 extern crate serde;
-use self::serde::{Serialize, Deserialize};
+use self::serde::{Deserialize, Serialize};
 
-use super::*;
 use super::float::Float;
+use super::*;
 
 use std::fmt;
 
@@ -47,12 +47,12 @@ pub trait FloatWeight<T: Float<T>>: Weight {
 //TROPICAL SEMIRING: (min, +, inf, 0)
 #[derive(Clone, Debug, Hash, Serialize, Deserialize)]
 pub struct TropicalWeight<T: Float<T>> {
-    val: Option<T>
+    val: Option<T>,
 }
 
 impl<T: Float<T>> TropicalWeight<T> {
     pub fn new(val: Option<T>) -> Self {
-        TropicalWeight {val: val}
+        TropicalWeight { val: val }
     }
 }
 
@@ -70,7 +70,7 @@ impl<T: Float<T>> Weight for TropicalWeight<T> {
             self.clone()
         } else {
             rhs.clone()
-        }        
+        }
     }
 
     fn times(&self, rhs: &Self) -> Self {
@@ -111,12 +111,12 @@ impl<T: Float<T>> Weight for TropicalWeight<T> {
             }
         } else {
             false
-        }        
+        }
     }
 
     fn quantize(&self, delta: Option<f32>) -> Self {
         if let Some(val) = self.val.clone() {
-            Self::new(Some(val.quantize(delta)))    
+            Self::new(Some(val.quantize(delta)))
         } else {
             Self::new(None)
         }
@@ -167,7 +167,7 @@ impl<T: Float<T>> PartialEq for TropicalWeight<T> {
             }
         } else {
             false
-        }        
+        }
     }
 }
 
@@ -188,12 +188,12 @@ impl<T: Float<T>> NaturalLess for TropicalWeight<T> {
 //LOG SEMIRING: (ln(e^-x + e^y), +, inf, 0)
 #[derive(Clone, Debug, Hash, Serialize, Deserialize)]
 pub struct LogWeight<T: Float<T>> {
-    val: Option<T>
+    val: Option<T>,
 }
 
 impl<T: Float<T>> LogWeight<T> {
     pub fn new(val: Option<T>) -> Self {
-        LogWeight {val: val}
+        LogWeight { val: val }
     }
 }
 
@@ -204,7 +204,6 @@ impl<T: Float<T>> FloatWeight<T> for LogWeight<T> {
 }
 
 impl<T: Float<T>> Weight for LogWeight<T> {
-
     fn plus(&self, rhs: &Self) -> Self {
         if (!self.is_member()) || (!rhs.is_member()) {
             Self::new(None)
@@ -266,12 +265,12 @@ impl<T: Float<T>> Weight for LogWeight<T> {
             }
         } else {
             false
-        }        
+        }
     }
 
     fn quantize(&self, delta: Option<f32>) -> Self {
         if let Some(val) = self.val.clone() {
-            Self::new(Some(val.quantize(delta)))    
+            Self::new(Some(val.quantize(delta)))
         } else {
             Self::new(None)
         }
@@ -322,7 +321,7 @@ impl<T: Float<T>> PartialEq for LogWeight<T> {
             }
         } else {
             false
-        }        
+        }
     }
 }
 
@@ -335,12 +334,12 @@ impl<T: Float<T>> Commutative for LogWeight<T> {}
 //MINMAX SEMIRING: (min, max, inf, -inf)
 #[derive(Clone, Debug, Hash, Serialize, Deserialize)]
 pub struct MinmaxWeight<T: Float<T>> {
-    val: Option<T>
+    val: Option<T>,
 }
 
 impl<T: Float<T>> MinmaxWeight<T> {
     pub fn new(val: Option<T>) -> Self {
-        MinmaxWeight {val: val}
+        MinmaxWeight { val: val }
     }
 }
 
@@ -351,7 +350,6 @@ impl<T: Float<T>> FloatWeight<T> for MinmaxWeight<T> {
 }
 
 impl<T: Float<T>> Weight for MinmaxWeight<T> {
-
     fn plus(&self, rhs: &Self) -> Self {
         if (!self.is_member()) || (!rhs.is_member()) {
             Self::new(None)
@@ -359,7 +357,7 @@ impl<T: Float<T>> Weight for MinmaxWeight<T> {
             self.clone()
         } else {
             rhs.clone()
-        }        
+        }
     }
 
     fn times(&self, rhs: &Self) -> Self {
@@ -369,7 +367,7 @@ impl<T: Float<T>> Weight for MinmaxWeight<T> {
             self.clone()
         } else {
             rhs.clone()
-        }        
+        }
     }
 
     fn zero() -> Self {
@@ -401,12 +399,12 @@ impl<T: Float<T>> Weight for MinmaxWeight<T> {
             }
         } else {
             false
-        }        
+        }
     }
 
     fn quantize(&self, delta: Option<f32>) -> Self {
         if let Some(val) = self.val.clone() {
-            Self::new(Some(val.quantize(delta)))    
+            Self::new(Some(val.quantize(delta)))
         } else {
             Self::new(None)
         }

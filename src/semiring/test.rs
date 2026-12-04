@@ -11,17 +11,15 @@
 //! testing purposes. See the source file `test_semiring.rs` for
 //! simple examples of intended use.
 
-extern crate rand;
-use self::rand::{Rng};
-use self::rand::rngs::{StdRng};
+use rand::{Rng, rngs::StdRng};
 
-use super::*;
 use super::float::Float;
-use super::floatweight::{TropicalWeight, LogWeight, MinmaxWeight};
+use super::floatweight::{LogWeight, MinmaxWeight, TropicalWeight};
+use super::*;
 
 //////////////////////////DEFINE HOW DIFFERENT WEIGHTS CAN BE CREATED FROM U32
 pub trait RandomWeight: Weight {
-    fn from_u32(u32) -> Self;
+    fn from_u32(_: u32) -> Self;
 }
 
 impl<T: Float<T>> RandomWeight for TropicalWeight<T> {
@@ -42,7 +40,6 @@ impl<T: Float<T>> RandomWeight for MinmaxWeight<T> {
     }
 }
 
-
 //////////////////////////////DEFINE HOW RANDOM WEIGHTS CAN BE CREATED USING RNG
 
 //This bounds the random integers generated: [0, K)
@@ -54,7 +51,7 @@ pub trait RandomWeightGenerator {
 
 impl RandomWeightGenerator for StdRng {
     fn genweight<T: RandomWeight>(&mut self, allow_zero: bool) -> T {
-        let n = self.gen_range(0, K + allow_zero as u32);
+        let n = self.random_range(0..K + allow_zero as u32);
         if allow_zero && n == K {
             T::zero()
         } else {

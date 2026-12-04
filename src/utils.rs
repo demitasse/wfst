@@ -6,8 +6,7 @@
 // See the "LICENCE" file for information on usage and redistribution
 // of this file.
 
-extern crate linked_hash_map;
-use self::linked_hash_map::{Keys, LinkedHashMap};
+use linked_hash_map::{Keys, LinkedHashMap};
 use std::borrow::Borrow;
 
 use std::collections::hash_map::RandomState;
@@ -21,23 +20,23 @@ use std::collections::BinaryHeap;
 #[derive(Debug)]
 pub struct RevOrd<T>(pub T);
 
-impl<T:PartialEq> PartialEq for RevOrd<T> {
-  fn eq(&self, other: &Self) -> bool {
-    other.0 == self.0
-  }
+impl<T: PartialEq> PartialEq for RevOrd<T> {
+    fn eq(&self, other: &Self) -> bool {
+        other.0 == self.0
+    }
 }
 impl<T: Eq> Eq for RevOrd<T> {}
 
 impl<T: Ord> Ord for RevOrd<T> {
     fn cmp(&self, other: &Self) -> Ordering {
-      other.0.cmp(&self.0)
+        other.0.cmp(&self.0)
     }
 }
 
 impl<T: PartialOrd> PartialOrd for RevOrd<T> {
-  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-    (other.0).partial_cmp(&self.0)
-  }
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        (other.0).partial_cmp(&self.0)
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -56,20 +55,22 @@ impl<K: Hash + Eq, S: BuildHasher> LinkedHashSet<K, S> {
     }
 
     pub fn contains<Q: ?Sized>(&self, k: &Q) -> bool
-        where K: Borrow<Q>,
-              Q: Eq + Hash
+    where
+        K: Borrow<Q>,
+        Q: Eq + Hash,
     {
         self.0.contains_key(k)
     }
 
     pub fn remove<Q: ?Sized>(&mut self, k: &Q) -> Option<()>
-        where K: Borrow<Q>,
-              Q: Eq + Hash
+    where
+        K: Borrow<Q>,
+        Q: Eq + Hash,
     {
         self.0.remove(k)
     }
 
-    pub fn iter(&self) -> Keys<K, ()> {
+    pub fn iter(&self) -> Keys<'_, K, ()> {
         self.0.keys()
     }
 
@@ -79,7 +80,7 @@ impl<K: Hash + Eq, S: BuildHasher> LinkedHashSet<K, S> {
 
     pub fn pop_front(&mut self) -> Option<K> {
         if let Some((k, _)) = self.0.pop_front() {
-            Some(k) 
+            Some(k)
         } else {
             None
         }
@@ -90,7 +91,7 @@ impl<K: Hash + Eq, S: BuildHasher> LinkedHashSet<K, S> {
 //Originally from https://github.com/rroelke/comparatorheap.rs
 struct ComparatorHeapItem<'a, T, F: 'a + Fn(&T, &T) -> Ordering> {
     compare: &'a F,
-    item: T
+    item: T,
 }
 
 impl<'a, T, F: 'a + Fn(&T, &T) -> Ordering> Eq for ComparatorHeapItem<'a, T, F> {}
@@ -98,7 +99,7 @@ impl<'a, T, F: 'a + Fn(&T, &T) -> Ordering> PartialEq for ComparatorHeapItem<'a,
     fn eq(&self, other: &Self) -> bool {
         match self.cmp(other) {
             Ordering::Equal => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -116,21 +117,21 @@ impl<'a, T, F: 'a + Fn(&T, &T) -> Ordering> Ord for ComparatorHeapItem<'a, T, F>
 
 pub struct ComparatorHeap<'a, T, F: 'a + Fn(&T, &T) -> Ordering> {
     compare: &'a F,
-    heap: BinaryHeap<ComparatorHeapItem<'a, T, F>>
+    heap: BinaryHeap<ComparatorHeapItem<'a, T, F>>,
 }
 
 impl<'a, T, F: Fn(&T, &T) -> Ordering> ComparatorHeap<'a, T, F> {
     pub fn new(cmp: &'a F) -> Self {
         ComparatorHeap {
             compare: cmp,
-            heap: BinaryHeap::new()
+            heap: BinaryHeap::new(),
         }
     }
 
     pub fn with_capacity(cmp: &'a F, capacity: usize) -> Self {
         ComparatorHeap {
             compare: cmp,
-            heap: BinaryHeap::with_capacity(capacity)
+            heap: BinaryHeap::with_capacity(capacity),
         }
     }
 
@@ -149,21 +150,21 @@ impl<'a, T, F: Fn(&T, &T) -> Ordering> ComparatorHeap<'a, T, F> {
     pub fn peek<'b>(&'b self) -> Option<&'b T> {
         match self.heap.peek() {
             None => None,
-            Some(item) => Some(&item.item)
+            Some(item) => Some(&item.item),
         }
     }
 
     pub fn pop(&mut self) -> Option<T> {
         match self.heap.pop() {
             None => None,
-            Some(item) => Some(item.item)
+            Some(item) => Some(item.item),
         }
     }
 
     pub fn push(&mut self, item: T) {
         self.heap.push(ComparatorHeapItem {
             compare: self.compare,
-            item: item
+            item: item,
         })
     }
 
@@ -203,18 +204,20 @@ impl<'a, T, F: Fn(&T, &T) -> Ordering> ComparatorHeap<'a, T, F> {
     /// consumes the ComparatorHeap and returns the underlying
     /// vector in arbitrary order.
     pub fn into_vec(self) -> Vec<T> {
-        self.heap.into_vec().
-                into_iter().map(|item: ComparatorHeapItem<T, F>| -> T {
-            item.item
-        }).collect()
+        self.heap
+            .into_vec()
+            .into_iter()
+            .map(|item: ComparatorHeapItem<T, F>| -> T { item.item })
+            .collect()
     }
 
     /// consumes the ComparatorHeap and returns a vector in sorted
     /// (ascending) order
     pub fn into_sorted_vec(self) -> Vec<T> {
-        self.heap.into_sorted_vec().
-                into_iter().map(|item: ComparatorHeapItem<T, F>| -> T {
-            item.item
-        }).collect()
+        self.heap
+            .into_sorted_vec()
+            .into_iter()
+            .map(|item: ComparatorHeapItem<T, F>| -> T { item.item })
+            .collect()
     }
 }

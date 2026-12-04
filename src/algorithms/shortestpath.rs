@@ -11,13 +11,13 @@
 // and attribution:
 //
 // """
-// Copyright 1999-2012 Carnegie Mellon University.  
-// Portions Copyright 2002 Sun Microsystems, Inc.  
+// Copyright 1999-2012 Carnegie Mellon University.
+// Portions Copyright 2002 Sun Microsystems, Inc.
 // Portions Copyright 2002 Mitsubishi Electric Research Laboratories.
 // All Rights Reserved.  Use is subject to license terms.
-// 
+//
 // See the file "LICENCE.cmusphinx" for information on usage and
-// redistribution of this file, and for a DISCLAIMER OF ALL 
+// redistribution of this file, and for a DISCLAIMER OF ALL
 // WARRANTIES.
 // """
 ////////////////////////////////////////////////////////////////////////////////
@@ -37,16 +37,15 @@ use self::serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 extern crate bincode;
-use self::bincode::{serialize};
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Debug;
 
-use super::super::semiring::{Weight, NaturalLess};
-use super::super::{Fst, ExpandedFst, MutableFst, StateId, Arc};
-use super::super::utils::{LinkedHashSet, ComparatorHeap};
+use super::super::semiring::{NaturalLess, Weight};
+use super::super::utils::{ComparatorHeap, LinkedHashSet};
 use super::super::wfst_vec::VecFst;
+use super::super::{Arc, ExpandedFst, Fst, MutableFst, StateId};
 use super::{extendfinal, reverse};
 
 fn hash<T: Hash + Debug>(obj: T) -> u64 {
@@ -73,13 +72,17 @@ impl<W: Weight + Serialize> Eq for Pair<W> {}
 impl<W: Weight + Serialize> Hash for Pair<W> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.hash(state);
-        serialize(&self.1).unwrap().hash(state);
+        bincode::serde::encode_to_vec(&self.1, bincode::config::standard())
+            .unwrap()
+            .hash(state);
     }
 }
 ////////////////////////////////////////////////////////////////////////////////
 
 /// Calculates the shortest distances from each state to the final
-pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W>> (ifst: F) -> Vec<W> {
+pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W>>(
+    ifst: F,
+) -> Vec<W> {
     let revfst: VecFst<_> = reverse(ifst);
     let nstates = revfst.get_numstates();
 
@@ -87,7 +90,7 @@ pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W
     let mut r: Vec<W> = Vec::with_capacity(nstates);
     d.resize(nstates, W::zero());
     r.resize(nstates, W::zero());
-    
+
     let mut queue = LinkedHashSet::new();
     queue.insert(revfst.get_start().unwrap());
 
@@ -97,7 +100,7 @@ pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W
     while !queue.is_empty() {
         let s = queue.pop_front().unwrap();
         //println!("{:?}", r[s]);
-        
+
         let rnew = r[s].clone();
         r[s] = W::zero();
 
@@ -107,7 +110,7 @@ pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W
             let dnext = d[nexts].clone();
             let dnextnew = dnext.plus(&rnew.times(&arc.weight()));
             //println!("\t\t{:?} {:?}", dnext, dnextnew);
-            
+
             if dnext.ne(&dnextnew) {
                 d[nexts] = dnextnew;
                 r[nexts] = r[nexts].plus(&rnew.times(&arc.weight()));
@@ -115,7 +118,6 @@ pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W
                     queue.insert(nexts);
                 }
             }
-            
         }
     }
     //println!("{:?}", d);
@@ -123,7 +125,15 @@ pub fn shortest_distance<W: Weight + Serialize, F: ExpandedFst<W> + MutableFst<W
 }
 
 /// Calculates the n-best shortest path from the initial to the final state
-pub fn shortest_paths<W: Weight + NaturalLess + Serialize, F: ExpandedFst<W> + MutableFst<W>, O: MutableFst<W>> (mut ifst: F, n: usize, det: bool) -> O {
+pub fn shortest_paths<
+    W: Weight + NaturalLess + Serialize,
+    F: ExpandedFst<W> + MutableFst<W>,
+    O: MutableFst<W>,
+>(
+    mut ifst: F,
+    n: usize,
+    det: bool,
+) -> O {
     ifst = if det {
         println!("Determinize not yet implemented!");
         ifst
@@ -139,12 +149,13 @@ pub fn shortest_paths<W: Weight + NaturalLess + Serialize, F: ExpandedFst<W> + M
     if let Some(isyms) = ifst.get_isyms() {
         ofst.set_isyms(isyms);
     }
-    
+
     let d = shortest_distance(ifst.clone());
     let compare = |p1: &Pair<W>, p2: &Pair<W>| -> Ordering {
         let a1 = p1.1.times(&d[p1.0]);
         let a2 = p2.1.times(&d[p2.0]);
-        if a1.eq(&a2) {  //demit: or use approx_eq()
+        if a1.eq(&a2) {
+            //demit: or use approx_eq()
             Ordering::Equal
         } else if a1.natural_less(&a2) {
             Ordering::Less
@@ -156,11 +167,11 @@ pub fn shortest_paths<W: Weight + NaturalLess + Serialize, F: ExpandedFst<W> + M
     let nstates = ifst.get_numstates();
     let mut r: Vec<usize> = Vec::with_capacity(nstates);
     r.resize(nstates, 0);
-    
+
     let mut queue = ComparatorHeap::new(&compare); //Priority Queue
     let mut previous = HashMap::<Pair<W>, Option<Pair<W>>>::with_capacity(nstates);
     let mut statemap = HashMap::<Pair<W>, StateId>::with_capacity(nstates);
-    
+
     let i = ifst.get_start().unwrap();
     let pair = Pair(i, W::one());
     queue.push(pair.clone());

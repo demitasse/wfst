@@ -8,12 +8,12 @@
 
 extern crate wfst;
 
+use wfst::MutableFst;
+use wfst::algorithms::connect::connect;
+use wfst::algorithms::shortestpath::shortest_paths;
 use wfst::semiring::Weight;
 use wfst::semiring::floatweight::TropicalWeight;
-use wfst::{MutableFst};
 use wfst::wfst_vec::VecFst;
-use wfst::algorithms::shortestpath::shortest_paths;
-use wfst::algorithms::connect::connect;
 
 // See:
 //     Mehryar Mohri and Michael Riley. "An efficient algorithm for
@@ -71,8 +71,30 @@ fn main() {
     let s2 = fst.add_state(TropicalWeight::zero());
     let s3 = fst.add_state(TropicalWeight::one());
     fst.set_start(s0);
-    fst.set_isyms(vec!("", "versekeringsaandeel", "versekering", "saandeel", "s", "aandeel").iter().map(|x| String::from(*x)));
-    fst.set_osyms(vec!("", "versekeringsaandeel", "versekering", "saandeel", "s", "aandeel").iter().map(|x| String::from(*x)));
+    fst.set_isyms(
+        vec![
+            "",
+            "versekeringsaandeel",
+            "versekering",
+            "saandeel",
+            "s",
+            "aandeel",
+        ]
+        .iter()
+        .map(|x| String::from(*x)),
+    );
+    fst.set_osyms(
+        vec![
+            "",
+            "versekeringsaandeel",
+            "versekering",
+            "saandeel",
+            "s",
+            "aandeel",
+        ]
+        .iter()
+        .map(|x| String::from(*x)),
+    );
     fst.add_arc(s0, s3, 1, 1, TropicalWeight::new(Some(0.0)));
     fst.add_arc(s0, s1, 2, 2, TropicalWeight::new(Some(-1.0)));
     fst.add_arc(s1, s3, 3, 3, TropicalWeight::new(Some(1.0)));
@@ -83,6 +105,5 @@ fn main() {
     let mut fst2: VecFst<_> = shortest_paths(fst, 1, false);
     fst2 = connect(fst2);
     println!("==============================");
-    println!("{:?}", fst2);    
-    
+    println!("{:?}", fst2);
 }

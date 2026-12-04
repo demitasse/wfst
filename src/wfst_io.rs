@@ -12,10 +12,9 @@ use std::any::TypeId;
 use std::error::Error;
 
 extern crate serde;
-use self::serde::{Serialize, Deserialize};
 use self::serde::de::DeserializeOwned;
+use self::serde::{Deserialize, Serialize};
 extern crate bincode;
-
 
 #[derive(Debug)]
 pub struct IOError {
@@ -24,7 +23,9 @@ pub struct IOError {
 
 impl<T: Error> From<T> for IOError {
     fn from(e: T) -> IOError {
-        IOError{message: format!("Format error: {}", e)}
+        IOError {
+            message: format!("Format error: {}", e),
+        }
     }
 }
 
@@ -35,130 +36,269 @@ pub struct IOWrapper {
 }
 
 pub fn serialise<T: Serialize + 'static>(d: &T) -> Result<Vec<u8>, IOError> {
-    let wrapped = IOWrapper{tid: format!("{:?}", TypeId::of::<T>()),
-                            data: bincode::serialize(d)?};
-    Ok(bincode::serialize(&wrapped)?)
+    let wrapped = IOWrapper {
+        tid: format!("{:?}", TypeId::of::<T>()),
+        data: encode(d)?,
+    };
+    encode(&wrapped)
 }
 
-
 pub fn deserialise_wrapper(d: &Vec<u8>) -> Result<IOWrapper, IOError> {
-    Ok(bincode::deserialize(d)?)
+    decode(d)
 }
 
 pub fn deserialise<T: DeserializeOwned + 'static>(d: &Vec<u8>) -> Result<T, IOError> {
-    let wrapped: IOWrapper = bincode::deserialize(d)?;
+    let wrapped: IOWrapper = decode(d)?;
 
     if wrapped.tid == format!("{:?}", TypeId::of::<T>()) {
-        Ok(bincode::deserialize(&wrapped.data)?)
+        decode(&wrapped.data)
     } else {
-        Err(IOError{message: format!("IO error: wrong type")})
+        Err(IOError {
+            message: format!("IO error: wrong type"),
+        })
     }
+}
+
+pub fn encode<T: Serialize>(d: &T) -> Result<Vec<u8>, IOError> {
+    Ok(bincode::serde::encode_to_vec(
+        d,
+        bincode::config::standard(),
+    )?)
+}
+
+pub fn decode<T: DeserializeOwned>(d: &[u8]) -> Result<T, IOError> {
+    let (value, _) = bincode::serde::decode_from_slice(d, bincode::config::standard())?;
+    Ok(value)
 }
 
 #[macro_export]
 macro_rules! wfstio_autodeserialise_apply {
-    ($buf:ident, $fst:ident, $e:expr) => { //expression -> Result<(), IOError>
+    ($buf:ident, $fst:ident, $e:expr) => {
+        //expression -> Result<(), IOError>
         match wfst::wfst_io::deserialise_wrapper(&$buf) {
             Ok(w) => {
-                if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f64>>>()) {
-                    match bincode::deserialize(&w.data) {
+                if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f64>,
+                            >,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f64>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f64>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f64>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f64>>,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f64>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::LogWeight<f64>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>>,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::MinmaxWeight<f64>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f32>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f32>,
+                            >,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f32>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f32>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f32>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f32>>,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::LogWeight<f32>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::LogWeight<f32>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>>,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::MinmaxWeight<f32>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
                 } else {
-                    Err(IOError{message: format!("IO error: Fst type not recognised")})
+                    Err(IOError {
+                        message: format!("IO error: Fst type not recognised"),
+                    })
                 }
-            },
-            Err(e) => Err(IOError{message: e.message}),
+            }
+            Err(e) => Err(IOError { message: e.message }),
         }
-    }
+    };
 }
 
 #[macro_export]
 macro_rules! wfstio_autodeserialise_apply_naturalless {
-    ($buf:ident, $fst:ident, $e:expr) => { //expression -> Result<(), IOError>
+    ($buf:ident, $fst:ident, $e:expr) => {
+        //expression -> Result<(), IOError>
         match wfst::wfst_io::deserialise_wrapper(&$buf) {
             Ok(w) => {
-                if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f64>>>()) {
-                    match bincode::deserialize(&w.data) {
+                if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f64>,
+                            >,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f64>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f64>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>>,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f64>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::MinmaxWeight<f64>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f32>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f32>,
+                            >,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::TropicalWeight<f32>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::TropicalWeight<f32>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
-                } else if w.tid == format!("{:?}", TypeId::of::<wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>>>()) {
-                    match bincode::deserialize(&w.data) {
+                } else if w.tid
+                    == format!(
+                        "{:?}",
+                        TypeId::of::<
+                            wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>>,
+                        >()
+                    )
+                {
+                    match wfst::wfst_io::decode(&w.data) {
                         Ok(f) => {
-                            let $fst: wfst::wfst_vec::VecFst<wfst::semiring::floatweight::MinmaxWeight<f32>> = f;
+                            let $fst: wfst::wfst_vec::VecFst<
+                                wfst::semiring::floatweight::MinmaxWeight<f32>,
+                            > = f;
                             $e
-                        },
-                        Err(e) => Err(IOError{message: format!("{:?}", e)}),
+                        }
+                        Err(e) => Err(IOError {
+                            message: format!("{:?}", e),
+                        }),
                     }
                 } else {
-                    Err(IOError{message: format!("IO error: Fst type not recognised")})
+                    Err(IOError {
+                        message: format!("IO error: Fst type not recognised"),
+                    })
                 }
-            },
-            Err(e) => Err(IOError{message: e.message}),
+            }
+            Err(e) => Err(IOError { message: e.message }),
         }
-    }
+    };
 }
