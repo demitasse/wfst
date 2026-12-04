@@ -38,7 +38,7 @@ use super::super::semiring::{NaturalLess, Weight};
 use super::super::utils::{ComparatorHeap, LinkedHashSet};
 use super::super::wfst_vec::VecFst;
 use super::super::{Arc, ExpandedFst, Fst, MutableFst, StateId};
-use super::{extendfinal, reverse};
+use super::{AlgorithmError, extendfinal, reverse};
 
 ////////////////////////////////////////////////////////////////////////////////
 // State and accumulated weight for a candidate path.
@@ -54,9 +54,17 @@ struct QueueItem<W: Weight> {
 }
 ////////////////////////////////////////////////////////////////////////////////
 
-/// Calculates the shortest distances from each state to the final
-pub fn shortest_distance<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(ifst: F) -> Vec<W> {
-    let revfst: VecFst<_> = reverse(ifst);
+/// Calculates the shortest distance from each state to a final state.
+///
+/// The returned vector is indexed by state ID. It contains one additional
+/// entry for the superfinal state created while calculating distances; the
+/// original states retain their indices. Unreachable states have the weight
+/// type's `zero()` distance. The input graph must have a valid start state and
+/// valid arc destinations.
+pub fn shortest_distance<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(
+    ifst: F,
+) -> Result<Vec<W>, AlgorithmError> {
+    let revfst: VecFst<_> = reverse(ifst)?;
     let nstates = revfst.get_numstates();
 
     let mut d: Vec<W> = Vec::with_capacity(nstates);
@@ -65,28 +73,33 @@ pub fn shortest_distance<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(ifst: F) 
     r.resize(nstates, W::zero());
 
     let mut queue = LinkedHashSet::new();
-    queue.insert(revfst.get_start().unwrap());
+    let start = revfst
+        .get_start()
+        .ok_or(AlgorithmError::MissingStartState)?;
+    queue.insert(start);
 
-    d[revfst.get_start().unwrap()] = W::one();
-    r[revfst.get_start().unwrap()] = W::one();
+    d[start.index()] = W::one();
+    r[start.index()] = W::one();
 
     while !queue.is_empty() {
-        let s = queue.pop_front().unwrap();
+        let Some(s) = queue.pop_front() else {
+            break;
+        };
         //println!("{:?}", r[s]);
 
-        let rnew = r[s].clone();
-        r[s] = W::zero();
+        let rnew = r[s.index()].clone();
+        r[s.index()] = W::zero();
 
-        for arc in revfst.arc_iter(s) {
+        for arc in revfst.arc_iter(s)? {
             let nexts = arc.nextstate();
             //println!("\t{:?}", nexts);
-            let dnext = d[nexts].clone();
+            let dnext = d[nexts.index()].clone();
             let dnextnew = dnext.plus(&rnew.times(&arc.weight()));
             //println!("\t\t{:?} {:?}", dnext, dnextnew);
 
             if dnext.ne(&dnextnew) {
-                d[nexts] = dnextnew;
-                r[nexts] = r[nexts].plus(&rnew.times(&arc.weight()));
+                d[nexts.index()] = dnextnew;
+                r[nexts.index()] = r[nexts.index()].plus(&rnew.times(&arc.weight()));
                 if !queue.contains(&nexts) {
                     queue.insert(nexts);
                 }
@@ -94,10 +107,15 @@ pub fn shortest_distance<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(ifst: F) 
         }
     }
     //println!("{:?}", d);
-    d
+    Ok(d)
 }
 
-/// Calculates the n-best shortest path from the initial to the final state
+/// Builds an FST containing up to `n` shortest paths from the start to a final.
+///
+/// Set `det` to `false`; determinization is not implemented and `true` returns
+/// [`AlgorithmError::DeterminizationUnsupported`]. When `n` is zero, this
+/// returns an empty FST. The input must have a valid start state and arc
+/// destinations.
 pub fn shortest_paths<
     W: Weight + NaturalLess,
     F: ExpandedFst<W> + MutableFst<W>,
@@ -106,13 +124,10 @@ pub fn shortest_paths<
     mut ifst: F,
     n: usize,
     det: bool,
-) -> O {
-    ifst = if det {
-        println!("Determinize not yet implemented!");
-        ifst
-    } else {
-        ifst
-    };
+) -> Result<O, AlgorithmError> {
+    if det {
+        return Err(AlgorithmError::DeterminizationUnsupported);
+    }
 
     //Create output Fst and copy symbol tables
     let mut ofst = O::new();
@@ -122,11 +137,14 @@ pub fn shortest_paths<
     if let Some(isyms) = ifst.get_isyms() {
         ofst.set_isyms(isyms);
     }
+    if n == 0 {
+        return Ok(ofst);
+    }
 
-    let d = shortest_distance(ifst.clone());
+    let d = shortest_distance(ifst.clone())?;
     let compare = |p1: &QueueItem<W>, p2: &QueueItem<W>| -> Ordering {
-        let a1 = p1.pair.1.times(&d[p1.pair.0]);
-        let a2 = p2.pair.1.times(&d[p2.pair.0]);
+        let a1 = p1.pair.1.times(&d[p1.pair.0.index()]);
+        let a2 = p2.pair.1.times(&d[p2.pair.0.index()]);
         if a1.eq(&a2) {
             // Preserve the established n-best ordering for equal-cost paths.
             p1.id.cmp(&p2.id)
@@ -136,13 +154,12 @@ pub fn shortest_paths<
             Ordering::Greater
         }
     };
-    ifst = extendfinal(ifst);
+    ifst = extendfinal(ifst)?;
     let nstates = ifst.get_numstates();
-    let mut r: Vec<usize> = Vec::with_capacity(nstates);
-    r.resize(nstates, 0);
+    let mut r = vec![0; nstates];
 
     let mut queue = ComparatorHeap::new(&compare); //Priority Queue
-    let i = ifst.get_start().unwrap();
+    let i = ifst.get_start().ok_or(AlgorithmError::MissingStartState)?;
     queue.push(QueueItem {
         id: 0,
         pair: Pair(i, W::one()),
@@ -153,7 +170,9 @@ pub fn shortest_paths<
     let mut next_id = 1;
 
     while !queue.is_empty() {
-        let item = queue.pop().unwrap();
+        let Some(item) = queue.pop() else {
+            break;
+        };
         let QueueItem {
             id,
             pair: Pair(p, c),
@@ -161,24 +180,24 @@ pub fn shortest_paths<
             arc,
         } = item;
 
-        let np = ofst.add_state(ifst.get_finalweight(p));
+        let np = ofst.add_state(ifst.get_finalweight(p)?);
         statemap[id] = Some(np);
         if let Some(parent_id) = parent {
             //Add the incoming arc from the previous path state.
             let parent_state = statemap[parent_id].expect("parent path state was emitted");
             let (ilabel, olabel, weight) = arc.expect("non-root path has an incoming arc");
-            ofst.add_arc(parent_state, np, ilabel, olabel, weight);
+            ofst.add_arc(parent_state, np, ilabel, olabel, weight)?;
         } else {
-            ofst.set_start(np);
+            ofst.set_start(np)?;
         }
 
-        r[p] += 1;
-        if r[p] == n && ifst.is_final(p) {
+        r[p.index()] += 1;
+        if r[p.index()] == n && ifst.is_final(p)? {
             break;
         }
 
-        if r[p] <= n {
-            for arc in ifst.arc_iter(p) {
+        if r[p.index()] <= n {
+            for arc in ifst.arc_iter(p)? {
                 let nc = c.times(&arc.weight());
                 let child_id = next_id;
                 next_id += 1;
@@ -192,5 +211,5 @@ pub fn shortest_paths<
             }
         }
     }
-    ofst
+    Ok(ofst)
 }

@@ -65,7 +65,7 @@ impl Float<f64> for f64 {
         } else {
             DEFAULT_DELTA as f64
         };
-        if self == f64::NEG_INFINITY || self == f64::INFINITY || self.is_nan() {
+        if self.is_infinite() || self.is_nan() {
             self
         } else {
             (self / d + 0.5).floor() * d
@@ -117,7 +117,7 @@ impl Float<f32> for f32 {
         } else {
             DEFAULT_DELTA
         };
-        if self == f32::NEG_INFINITY || self == f32::INFINITY || self.is_nan() {
+        if self.is_infinite() || self.is_nan() {
             self
         } else {
             (self / d + 0.5).floor() * d

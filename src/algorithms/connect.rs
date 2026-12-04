@@ -5,169 +5,71 @@
 //
 // See the "LICENCE" file for information on usage and redistribution
 // of this file.
-//
-// This file contains portions of code ported from CMU Sphinx
-// (http://cmusphinx.sourceforge.net/) under the following copyright
-// and attribution:
-//
-// """
-// Copyright 1999-2012 Carnegie Mellon University.
-// Portions Copyright 2002 Sun Microsystems, Inc.
-// Portions Copyright 2002 Mitsubishi Electric Research Laboratories.
-// All Rights Reserved.  Use is subject to license terms.
-//
-// See the file "LICENCE.cmusphinx" for information on usage and
-// redistribution of this file, and for a DISCLAIMER OF ALL
-// WARRANTIES.
-// """
-////////////////////////////////////////////////////////////////////////////////
 
-//! This implements functions to remove unsuccessful paths from an
-//! fst.
-
-// This module is ported from the Java which uses mutable function
-// arguments instead of clear return values... :-/
+//! Removes states that are not on a successful path.
 
 use std::collections::HashSet;
-use std::vec::Vec;
 
 use super::super::semiring::Weight;
 use super::super::{Arc, ExpandedFst, Fst, MutableFst, StateId};
+use super::{AlgorithmError, validate};
 
-/// Copies a path
-fn duplicate_path(last_path_idx: usize, from: StateId, to: StateId, paths: &mut Vec<Vec<StateId>>) {
-    let new_path = {
-        let last_path = paths.get(last_path_idx).unwrap();
-        let from_idx = last_path.iter().position(|&x| x == from).unwrap();
-        let to_idx = last_path
-            .iter()
-            .position(|&x| x == to)
-            .unwrap_or(last_path.len() - 1);
-        last_path[from_idx..to_idx].to_vec()
-    };
-    paths.push(new_path);
-}
+fn accessible_states<W: Weight, F: Fst<W>>(fst: &F) -> Result<HashSet<StateId>, AlgorithmError> {
+    let mut accessible = HashSet::new();
+    let mut stack = fst.get_start().into_iter().collect::<Vec<_>>();
 
-/// Adds an arc top the explored arcs list
-fn add_explored_arc<W: Weight, A: Arc<W>>(
-    start: StateId,
-    explored_arcs: &mut Vec<Option<Vec<A>>>,
-    arc: A,
-) {
-    if explored_arcs[start].is_none() {
-        explored_arcs[start] = Some(Vec::new());
+    while let Some(state) = stack.pop() {
+        if accessible.insert(state) {
+            stack.extend(fst.arc_iter(state)?.map(|arc| arc.nextstate()));
+        }
     }
-    explored_arcs
-        .get_mut(start)
-        .unwrap()
-        .as_mut()
-        .unwrap()
-        .push(arc);
+
+    Ok(accessible)
 }
 
-/// Calculates the coaccessible states of an fst
-fn calc_coaccessible<W: Weight, F: Fst<W>>(
+fn coaccessible_states<W: Weight, F: ExpandedFst<W>>(
     fst: &F,
-    state: StateId,
-    paths: &mut Vec<Vec<StateId>>,
-    coaccessible: &mut HashSet<StateId>,
-) {
-    //hold the coaccessible added in this loop
-    let mut new_coaccessibles = Vec::<StateId>::new();
-    for path in paths.iter() {
-        if let Some(index) = path.iter().rposition(|&x| x == state) {
-            if fst.is_final(state) || coaccessible.contains(&state) {
-                for i in (0..index + 1).rev() {
-                    if !coaccessible.contains(&path[i]) {
-                        new_coaccessibles.push(path[i]);
-                        coaccessible.insert(path[i]);
-                    }
-                }
-            }
+) -> Result<HashSet<StateId>, AlgorithmError> {
+    let mut predecessors = vec![Vec::new(); fst.get_numstates()];
+    let mut stack = Vec::new();
+
+    for index in 0..fst.get_numstates() {
+        let state = StateId::new(index);
+        if fst.is_final(state)? {
+            stack.push(state);
+        }
+        for arc in fst.arc_iter(state)? {
+            predecessors[arc.nextstate().index()].push(state);
         }
     }
 
-    //run again for the new coaccessibles
-    for s in new_coaccessibles {
-        calc_coaccessible(fst, s, paths, coaccessible);
+    let mut coaccessible = HashSet::new();
+    while let Some(state) = stack.pop() {
+        if coaccessible.insert(state) {
+            stack.extend(predecessors[state.index()].iter().copied());
+        }
     }
+
+    Ok(coaccessible)
 }
 
-/// The depth first search recursion
-fn dfsnext<W: Weight, F: ExpandedFst<W>>(
-    fst: &F,
-    start: StateId,
-    paths: &mut Vec<Vec<StateId>>,
-    explored_arcs: &mut Vec<Option<Vec<F::Arc>>>,
-    accessible: &mut HashSet<StateId>,
-) {
-    let mut last_path_idx = paths.len() - 1;
-    paths.get_mut(last_path_idx).unwrap().push(start);
+/// Trims an FST, removing states and arcs that are not on a successful path.
+///
+/// A successful path starts at the start state and ends at a state with a
+/// non-zero final weight. If no successful path exists, the returned FST is
+/// empty. Invalid start or arc destinations are reported as
+/// [`AlgorithmError`].
+pub fn connect<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(
+    mut fst: F,
+) -> Result<F, AlgorithmError> {
+    validate(&fst)?;
+    let accessible = accessible_states(&fst)?;
+    let coaccessible = coaccessible_states(&fst)?;
+    let to_delete = (0..fst.get_numstates())
+        .map(StateId::new)
+        .filter(|state| !accessible.contains(state) || !coaccessible.contains(state))
+        .collect::<Vec<_>>();
 
-    let mut arccount: usize = 0;
-    for arc in fst.arc_iter(start) {
-        if explored_arcs[start].is_none() || !&explored_arcs[start].as_ref().unwrap().contains(&arc)
-        {
-            last_path_idx = paths.len() - 1;
-            arccount += 1;
-            if arccount > 1 {
-                duplicate_path(last_path_idx, fst.get_start().unwrap(), start, paths);
-                last_path_idx = paths.len() - 1;
-                paths.get_mut(last_path_idx).unwrap().push(start);
-            }
-            let ns = arc.nextstate();
-            add_explored_arc(start, explored_arcs, arc.clone());
-            //detect self-loops
-            if ns != start {
-                dfsnext(fst, ns, paths, explored_arcs, accessible);
-            }
-        }
-    }
-    accessible.insert(start);
-}
-
-/// Initialization of a depth first search recursion
-fn dfs<W: Weight, F: ExpandedFst<W>>(fst: &F) -> (HashSet<StateId>, HashSet<StateId>) {
-    let nstates = fst.get_numstates();
-    let mut accessible = HashSet::<StateId>::new();
-    let mut coaccessible = HashSet::<StateId>::new();
-    let mut explored_arcs = Vec::<Option<Vec<F::Arc>>>::new();
-    explored_arcs.resize(nstates, None);
-    let mut paths = Vec::<Vec<StateId>>::new();
-    paths.push(Vec::new());
-
-    let currstate = fst.get_start().unwrap();
-
-    if !accessible.contains(&currstate) {
-        dfsnext(
-            fst,
-            currstate,
-            &mut paths,
-            &mut explored_arcs,
-            &mut accessible,
-        );
-    }
-
-    for i in 0..fst.get_numstates() {
-        if fst.is_final(i) {
-            calc_coaccessible(fst, i, &mut paths, &mut coaccessible);
-        }
-    }
-
-    (accessible, coaccessible)
-}
-
-/// Trims an fst, removing states and arcs that are not on a
-/// successful path
-pub fn connect<W: Weight, F: ExpandedFst<W> + MutableFst<W>>(mut fst: F) -> F {
-    let (accessible, coaccessible) = dfs(&fst);
-    let mut to_delete = Vec::<StateId>::new();
-
-    for i in 0..fst.get_numstates() {
-        if !accessible.contains(&i) || !coaccessible.contains(&i) {
-            to_delete.push(i);
-        }
-    }
-    fst.del_states(to_delete);
-    fst
+    fst.del_states(to_delete)?;
+    Ok(fst)
 }

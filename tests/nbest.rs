@@ -4,7 +4,7 @@ use wfst::algorithms::shortestpath::shortest_paths;
 use wfst::semiring::Weight;
 use wfst::semiring::floatweight::TropicalWeight;
 use wfst::wfst_vec::VecFst;
-use wfst::{Arc, Fst};
+use wfst::{Arc, Fst, StateId};
 
 type TestWeight = TropicalWeight<f32>;
 type TestFst = VecFst<TestWeight>;
@@ -23,12 +23,12 @@ fn load_fst(input: &str) -> TestFst {
 fn collect_paths(fst: &TestFst) -> Vec<Path> {
     fn visit(
         fst: &TestFst,
-        state: usize,
+        state: StateId,
         labels: &mut Vec<(usize, usize)>,
         weight: &TestWeight,
         paths: &mut Vec<Path>,
     ) {
-        for arc in fst.arc_iter(state) {
+        for arc in fst.arc_iter(state).expect("valid state") {
             let next_state = arc.nextstate();
             let ilabel = arc.ilabel();
             let olabel = arc.olabel();
@@ -38,10 +38,10 @@ fn collect_paths(fst: &TestFst) -> Vec<Path> {
                 labels.push((ilabel, olabel));
             }
 
-            if fst.is_final(next_state) {
+            if fst.is_final(next_state).expect("valid transition target") {
                 paths.push((
                     labels.clone(),
-                    next_weight.times(&fst.get_finalweight(next_state)),
+                    next_weight.times(&fst.get_finalweight(next_state).expect("valid final state")),
                 ));
             } else {
                 visit(fst, next_state, labels, &next_weight, paths);
@@ -92,7 +92,7 @@ fn shortest_paths_match_python_nbest_fixtures() {
             _ => unreachable!(),
         };
         let expected = load_fst(expected_path);
-        let actual: TestFst = shortest_paths(input.clone(), n, false);
+        let actual: TestFst = shortest_paths(input.clone(), n, false).expect("shortest paths");
 
         assert_same_paths(collect_paths(&actual), collect_paths(&expected));
     }

@@ -1,62 +1,54 @@
-extern crate argparse;
-use argparse::{ArgumentParser, StoreOption, StoreTrue};
+use clap::Parser;
 
 #[macro_use]
 extern crate wfst;
 use wfst::MutableFst;
 use wfst::semiring::Weight;
 
-use std::any::TypeId;
 use std::fmt::Display;
-use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read};
 use std::process::exit;
 
-use wfst::wfst_io::IOError;
+use wfst::wfst_io::{IOError, load_symbol_table, save_symbol_table};
 
 //needed to use `wfstio_autodeserialise_apply` macro...
 extern crate bincode;
 
 const EXCODE_BADINPUT: i32 = 2;
 
-//DEMIT TODO: Remove duplication
-fn load_symtab(symfn: &str) -> Result<Vec<String>, IOError> {
-    //Slurp lines to parsed fields (DEMITMEM)
-    let mut fh = File::open(symfn)?;
-    let mut s = String::new();
-    fh.read_to_string(&mut s)?;
-    let mut entries = Vec::new();
-    let mut n: usize = 0;
-    for line in s.lines() {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        if fields.len() != 2 {
-            return Err(IOError {
-                message: format!("Format error: wrong number of fields"),
-            });
-        }
-        let entry = (fields[1].parse::<usize>()?, String::from(fields[0]));
-        if entry.0 > n {
-            n = entry.0;
-        }
-        entries.push(entry)
-    }
-    let mut syms = Vec::with_capacity(n + 1);
-    for _ in 0..n + 1 {
-        syms.push(String::new());
-    }
-    for entry in entries {
-        syms[entry.0] = entry.1;
-    }
-    Ok(syms)
-}
-
-fn save_symtab(symtab: Vec<String>, symfn: &str) -> Result<(), IOError> {
-    let fh = File::create(symfn)?;
-    let mut fh = BufWriter::new(fh);
-    for (i, s) in symtab.into_iter().enumerate() {
-        fh.write(format!("{}\t{}\n", s, i).as_bytes())?;
-    }
-    Ok(())
+#[derive(Debug, Parser)]
+#[command(about = "Prints a native FST in simple text format.")]
+struct Args {
+    #[arg(
+        short = 'i',
+        long = "loadisfn",
+        help = "Load input symbol table from file"
+    )]
+    isymfn: Option<String>,
+    #[arg(
+        short = 'o',
+        long = "loadosfn",
+        help = "Load output symbol table from file"
+    )]
+    osymfn: Option<String>,
+    #[arg(
+        short = 'I',
+        long = "saveisfn",
+        help = "Save input symbol table to file"
+    )]
+    saveisymfn: Option<String>,
+    #[arg(
+        short = 'O',
+        long = "saveosfn",
+        help = "Save output symbol table to file"
+    )]
+    saveosymfn: Option<String>,
+    #[arg(
+        short = 'm',
+        long = "mapsyms",
+        help = "Print symbols using the loaded symbol tables"
+    )]
+    mapsyms: bool,
 }
 
 fn wfstprint<W: Weight, F: MutableFst<W> + Display>(
@@ -76,15 +68,13 @@ fn wfstprint<W: Weight, F: MutableFst<W> + Display>(
 
     if let Some(symfn) = isymfn {
         if let Some(syms) = fst.get_isyms() {
-            let symtab: Vec<String> = syms.into_iter().collect();
-            save_symtab(symtab, &symfn)?;
+            save_symbol_table(&symfn, syms)?;
         }
     }
 
     if let Some(symfn) = osymfn {
         if let Some(syms) = fst.get_osyms() {
-            let symtab: Vec<String> = syms.into_iter().collect();
-            save_symtab(symtab, &symfn)?;
+            save_symbol_table(&symfn, syms)?;
         }
     }
 
@@ -98,44 +88,7 @@ fn wfstprint<W: Weight, F: MutableFst<W> + Display>(
 }
 
 fn main() {
-    //Setup defaults and parse args
-    let mut mapsyms = false;
-    let mut isymfn: Option<String> = None;
-    let mut osymfn: Option<String> = None;
-    let mut saveisymfn: Option<String> = None;
-    let mut saveosymfn: Option<String> = None;
-    {
-        // this block limits scope of borrows by ap.refer() method
-        let mut ap = ArgumentParser::new();
-        ap.set_description("Creates native FSTs from simple text format.");
-        ap.refer(&mut isymfn).add_option(
-            &["-i", "--loadisfn"],
-            StoreOption,
-            "Load input symbol table from filename",
-        );
-        ap.refer(&mut osymfn).add_option(
-            &["-o", "--loadosfn"],
-            StoreOption,
-            "Load output symbol table from filename",
-        );
-        ap.refer(&mut saveisymfn).add_option(
-            &["-I", "--saveisfn"],
-            StoreOption,
-            "Save input symbol table to filename",
-        );
-        ap.refer(&mut saveosymfn).add_option(
-            &["-O", "--saveosfn"],
-            StoreOption,
-            "Save output symbol table to filename",
-        );
-        ap.refer(&mut mapsyms).add_option(
-            &["-m", "--mapsyms"],
-            StoreTrue,
-            "Map symbols using symbol tables (default is to output integer symbols)",
-        );
-
-        ap.parse_args_or_exit();
-    }
+    let args = Args::parse();
 
     //Slurp STDIN (DEMITMEM)
     let stdin = io::stdin();
@@ -150,8 +103,8 @@ fn main() {
     };
 
     //Try to load symtabs?
-    let isyms = match isymfn {
-        Some(symfn) => match load_symtab(&symfn) {
+    let isyms = match args.isymfn {
+        Some(symfn) => match load_symbol_table(&symfn) {
             Ok(syms) => Some(syms),
             Err(e) => {
                 eprintln!("{}", e.message);
@@ -160,8 +113,8 @@ fn main() {
         },
         None => None,
     };
-    let osyms = match osymfn {
-        Some(symfn) => match load_symtab(&symfn) {
+    let osyms = match args.osymfn {
+        Some(symfn) => match load_symbol_table(&symfn) {
             Ok(syms) => Some(syms),
             Err(e) => {
                 eprintln!("{}", e.message);
@@ -174,7 +127,14 @@ fn main() {
     match wfstio_autodeserialise_apply!(
         buffer,
         fst,
-        wfstprint(fst, isyms, osyms, saveisymfn, saveosymfn, mapsyms)
+        wfstprint(
+            fst,
+            isyms,
+            osyms,
+            args.saveisymfn,
+            args.saveosymfn,
+            args.mapsyms,
+        )
     ) {
         Ok(_) => (),
         Err(e) => {

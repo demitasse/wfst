@@ -45,14 +45,14 @@ pub trait FloatWeight<T: Float<T>>: Weight {
 }
 
 //TROPICAL SEMIRING: (min, +, inf, 0)
-#[derive(Clone, Debug, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TropicalWeight<T: Float<T>> {
     val: Option<T>,
 }
 
 impl<T: Float<T>> TropicalWeight<T> {
     pub fn new(val: Option<T>) -> Self {
-        TropicalWeight { val: val }
+        TropicalWeight { val }
     }
 }
 
@@ -157,20 +157,6 @@ impl<T: Float<T> + fmt::Display> fmt::Display for TropicalWeight<T> {
     }
 }
 
-impl<T: Float<T>> PartialEq for TropicalWeight<T> {
-    fn eq(&self, rhs: &Self) -> bool {
-        if let Some(val) = self.val.clone() {
-            if let Some(val2) = rhs.val.clone() {
-                val == val2
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    }
-}
-
 impl<T: Float<T>> LeftSemiring for TropicalWeight<T> {}
 impl<T: Float<T>> RightSemiring for TropicalWeight<T> {}
 impl<T: Float<T>> Semiring for TropicalWeight<T> {}
@@ -186,14 +172,14 @@ impl<T: Float<T>> NaturalLess for TropicalWeight<T> {
 
 ////////////////////////////////////////////////////////////////////////////////
 //LOG SEMIRING: (ln(e^-x + e^y), +, inf, 0)
-#[derive(Clone, Debug, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LogWeight<T: Float<T>> {
     val: Option<T>,
 }
 
 impl<T: Float<T>> LogWeight<T> {
     pub fn new(val: Option<T>) -> Self {
-        LogWeight { val: val }
+        LogWeight { val }
     }
 }
 
@@ -311,20 +297,6 @@ impl<T: Float<T> + fmt::Display> fmt::Display for LogWeight<T> {
     }
 }
 
-impl<T: Float<T>> PartialEq for LogWeight<T> {
-    fn eq(&self, rhs: &Self) -> bool {
-        if let Some(val) = self.val.clone() {
-            if let Some(val2) = rhs.val.clone() {
-                val == val2
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    }
-}
-
 impl<T: Float<T>> LeftSemiring for LogWeight<T> {}
 impl<T: Float<T>> RightSemiring for LogWeight<T> {}
 impl<T: Float<T>> Semiring for LogWeight<T> {}
@@ -332,14 +304,14 @@ impl<T: Float<T>> Commutative for LogWeight<T> {}
 
 ////////////////////////////////////////////////////////////////////////////////
 //MINMAX SEMIRING: (min, max, inf, -inf)
-#[derive(Clone, Debug, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MinmaxWeight<T: Float<T>> {
     val: Option<T>,
 }
 
 impl<T: Float<T>> MinmaxWeight<T> {
     pub fn new(val: Option<T>) -> Self {
-        MinmaxWeight { val: val }
+        MinmaxWeight { val }
     }
 }
 
@@ -437,20 +409,6 @@ impl<T: Float<T> + fmt::Display> fmt::Display for MinmaxWeight<T> {
             write!(f, "{}", val)
         } else {
             write!(f, "None")
-        }
-    }
-}
-
-impl<T: Float<T>> PartialEq for MinmaxWeight<T> {
-    fn eq(&self, rhs: &Self) -> bool {
-        if let Some(val) = self.val.clone() {
-            if let Some(val2) = rhs.val.clone() {
-                val == val2
-            } else {
-                false
-            }
-        } else {
-            false
         }
     }
 }

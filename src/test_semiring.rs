@@ -252,3 +252,28 @@ fn main() {
 
     println!("TESTS PASSED");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semiring_laws_hold_for_seeded_weights() {
+        let mut rng = StdRng::seed_from_u64(777);
+        let iterations = 256;
+
+        test12::<TropicalWeight<f32>>(&mut rng, iterations, true);
+        test1::<LogWeight<f32>>(&mut rng, iterations, true);
+        test12::<MinmaxWeight<f32>>(&mut rng, iterations, true);
+        test12::<TropicalWeight<f64>>(&mut rng, iterations, true);
+        test1::<LogWeight<f64>>(&mut rng, iterations, true);
+        test12::<MinmaxWeight<f64>>(&mut rng, iterations, true);
+    }
+
+    #[test]
+    fn no_weight_is_reflexively_equal() {
+        assert_eq!(TropicalWeight::<f32>::none(), TropicalWeight::<f32>::none());
+        assert_eq!(LogWeight::<f64>::none(), LogWeight::<f64>::none());
+        assert_eq!(MinmaxWeight::<f32>::none(), MinmaxWeight::<f32>::none());
+    }
+}
